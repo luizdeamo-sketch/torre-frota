@@ -753,14 +753,14 @@ async function dadosMes(mes){
 // o mês resumido até o dia "ate", com a mesma regra das outras telas (disponível, meta proporcional, custo da parada)
 function resumoMes(D, ate){
   const n = diasDoMes(D.mes), N = S.veic.length;
-  const R = { mes:D.mes, ate, n, disp:null, diasFech:0, ultFech:0, ind:0, porMot:{}, custo:0, porGrid:{}, fat:0, meta:0, porPlaca:new Map(), lanDias:0, dispDias:0 };
+  const R = { mes:D.mes, ate, n, disp:null, diasFech:0, ultFech:0, ind:0, porMot:{}, custo:0, porGrid:{}, fat:0, meta:0, porPlaca:new Map(), lanDias:0, dispDias:0, lanF:0, dispF:0 };
   const st = (p,d)=>{ const r = D.dias.get(p+'|'+d); return r && r.status ? S.status[r.status] : null; };
   let soma = 0;
   for(let d=1; d<=ate; d++){ const s = diaDoMes(D.mes,d); let lan = 0, dp = 0;
     S.veic.forEach(x=>{ const t = st(x.placa,s); if(t){ lan++; if(t.disponivel) dp++; } });
     R.lanDias += lan; R.dispDias += dp;
-    if(N && lan > N/2){ R.diasFech++; R.ultFech = d; soma += dp/N; } }
-  R.disp = R.lanDias ? R.dispDias/R.lanDias : null;          // sobre o que foi lançado: mês aberto e fechado comparáveis
+    if(N && lan > N/2){ R.diasFech++; R.ultFech = d; soma += dp/N; R.lanF += lan; R.dispF += dp; } }
+  R.disp = R.lanF ? R.dispF/R.lanF : null;          // sobre o que foi lançado: mês aberto e fechado comparáveis
   R.lanMedio = ate ? R.lanDias/ate : 0;
   S.veic.forEach(x=>{
     const base = metaDe(D.mes, x.grid), dia = base/n; let entrou = 0, dd = 0, ii = 0, val = 0, ep = 0, emManut = false; const mot = {};
@@ -855,116 +855,195 @@ async function renderAnalise(){
   $$('[data-grid]', v).forEach(b=> b.addEventListener('click', ()=>{ S.fatF.grid = b.dataset.grid; S.fatF.sit = ''; irPara('faturamento'); }));
 }
 
-/* ---------- RELATÓRIO DO MÊS PARA A DIRETORIA (pedido do Luiz, 30/11) ----------
-   O resultado do mês contra o anterior, os motivos e as placas, numa página que se imprime ou salva em PDF.
-   Mesmas contas do Painel e da Análise (resumoMes, linhasFat): o relatório nunca mostra um número que a tela não mostra. */
+/* ---------- RELATÓRIO DO MÊS PARA A DIRETORIA (pedido do Luiz, 30/11; refeito com o Conselho no mesmo dia) ----------
+   Gerente de operações apresentando a operação: resultado → ponte da meta ao faturado → por quê → o que prometemos e o que
+   aconteceu → o que vamos fazer → o que pedimos à diretoria. Os números saem das mesmas contas do Painel e da Análise
+   (resumoMes, linhasFat); a parte escrita é do gestor (tabela frt_relatorio_mes, um registro por mês). */
+// parada planejada (escala, lei, calendário) × evitável (falha, falta de gente, segurança): a diretoria cobra só a segunda
+const PARADA_PLANEJADA = ['I|FOLGA','I|FERIAS','I|MNT|PREV','I|SSMA|TREIN','I|AFERICOES'];
+const ehPlanejada = nome => PARADA_PLANEJADA.some(c=> (S.status[c]||{}).nome===nome);
+const mesProx = m => { const [y,mm] = m.split('-').map(Number), d = new Date(y, mm, 1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); };
 async function relatorioMes(){
   window.FR_uso && window.FR_uso('relatorio', 'abriu', { mes:S.mes });
   toast('Montando o relatório…');
-  let A, B;
-  try{ A = await dadosMes(S.mes); B = await dadosMes(mesAnt(S.mes)); }catch(e){ toast('Não consegui juntar os dois meses: '+(e.message||e)); return; }
+  let A, B, reg0, regAnt;
+  try{
+    [A, B] = [await dadosMes(S.mes), await dadosMes(mesAnt(S.mes))];
+    const rr = await sb.from('frt_relatorio_mes').select('*').in('competencia', [diaDoMes(S.mes,1), diaDoMes(mesAnt(S.mes),1)]);
+    (rr.data||[]).forEach(r=>{ if(r.competencia===diaDoMes(S.mes,1)) reg0 = r; else regAnt = r; });
+  }catch(e){ toast('Não consegui juntar os dois meses: '+(e.message||e)); return; }
   const hoje = hojeISO(), nA = diasDoMes(S.mes), mB = mesAnt(S.mes), nB = diasDoMes(mB);
   const ateA = S.mes < hoje.slice(0,7) ? nA : S.mes > hoje.slice(0,7) ? 0 : +hoje.slice(8);
-  const rA = resumoMes(A, ateA), rB = resumoMes(B, nB), temB = rB.diasFech > 0;
-  const fechado = ateA >= nA, nA_ = nomeMes(S.mes), nB_ = nomeMes(mB), ano = S.mes.slice(0,4);
-  const N = S.veic.length;
-  // faturamento: as mesmas linhas da tela Faturamento × meta
-  const ls = linhasFat(), metaA = ls.reduce((a,l)=> a + l.meta, 0), espA = ls.reduce((a,l)=> a + l.esp, 0), fatA = rA.fat;
-  const ref = refDia(), prev = !fechado && ref ? fatA / ref * nA : null;
-  const pctMetaA = metaA ? fatA / metaA : null, pctMetaB = rB.meta ? rB.fat / rB.meta : null;
-  // mês ainda aberto: comparar o total com o mês anterior inteiro engana (fica a previsão no lugar)
-  const varFat = fechado && temB && rB.fat ? fatA / rB.fat - 1 : null;
+  const ref = refDia();                                   // até onde o faturamento conta (mês corrente: até ontem)
+  const fechado = ref >= nA;                              // só é "fechado" quando o faturamento cobre o mês inteiro
+  const rA = resumoMes(A, ateA), rB = resumoMes(B, nB), rP = resumoMes(A, ref), temB = rB.diasFech > 0;
+  const nA_ = nomeMes(S.mes), nB_ = nomeMes(mB), nC_ = nomeMes(mesProx(S.mes)), ano = S.mes.slice(0,4), N = S.veic.length;
+  const Mai = s => s.charAt(0).toUpperCase()+s.slice(1), ab = s => s.slice(0,3)+'.';
+  // faturamento (as linhas da tela Faturamento × meta)
+  const ls = linhasFat(), metaA = ls.reduce((a,l)=> a + l.meta, 0), espA = ls.reduce((a,l)=> a + l.esp, 0);
+  const fatFrota = ls.reduce((a,l)=> a + l.fat, 0), fatA = rA.fat, foraA = fatA - fatFrota;
+  const prev = !fechado && ref ? fatA / ref * nA : null;
+  const pctA = fechado ? (metaA ? fatFrota/metaA : null) : (espA ? fatFrota/espA : null);   // só a frota contra a meta da frota
+  const fatBfrota = [...rB.porPlaca.values()].reduce((a,p)=> a + (p.fat||0), 0), foraB = Math.max(0, rB.fat - fatBfrota);
+  const pctB = rB.meta ? fatBfrota / rB.meta : null;
+  const diaA = ref ? fatA / ref : null, diaB = temB ? rB.fat / nB : null;            // por dia faturado: meses de tamanhos diferentes
+  const varDia = diaA!=null && diaB ? diaA/diaB - 1 : null;
   const parc = (r, q) => r.lanDias ? q / r.lanDias : 0;
-  const custoA = rA.custo, custoB = rB.custo;
-  // motivos (mês inteiro contra mês inteiro, em % dos conjuntos lançados: os dois meses na mesma régua)
+  const custoDia = r => r.lanDias ? r.custo / r.lanDias * N : 0;
+  // última data de CT-e: avisa quando o faturamento não chega até onde deveria
+  const fd = A.fatDia || {}, emis = Object.keys(fd).sort(), ultEmi = emis[emis.length-1] || null;
+  const pl = S.planilha, faltaCte = S.mes===hoje.slice(0,7) && pl && S.fatImportado && pl.cte > S.fatLinhas ? pl.cte - S.fatLinhas : 0;
+  const incompleto = faltaCte || (ultEmi && ref && ultEmi < diaDoMes(S.mes, Math.max(1, ref-1)));
+  // ponte da meta até o faturado (mesmos dias do faturamento)
+  let pPlan = 0, pEvit = 0; Object.entries(rP.porMot).forEach(([nm,c])=>{ if(ehPlanejada(nm)) pPlan += c.valor; else pEvit += c.valor; });
+  const resto = espA - pPlan - pEvit - fatFrota;
+  const evitMot = Object.entries(rP.porMot).filter(([nm])=> !ehPlanejada(nm)).sort((a,b)=> b[1].valor - a[1].valor)[0];
+  // motivos, em dois grupos
   const mots = [...new Set([...Object.keys(rA.porMot), ...Object.keys(rB.porMot)])].map(nm=>{ const a = rA.porMot[nm] || { dias:0, valor:0 }, b = rB.porMot[nm] || { dias:0, valor:0 };
-    return { nm, g:(rA.porMot[nm]||rB.porMot[nm]).g, dA:a.dias, vA:a.valor, pA:parc(rA, a.dias), dB:b.dias, vB:b.valor, pB:parc(rB, b.dias) }; }).sort((x,y)=> y.vA - x.vA || y.vB - x.vB);
-  const mot1 = mots[0];
-  const grids = Object.keys(S.grids).map(g=>{ const a = rA.porGrid[g] || {}, b = rB.porGrid[g] || {};
-    return { g, nome:S.grids[g].nome, n:S.veic.filter(x=>x.grid===g).length, fA:a.fat||0, mA:a.meta||0, dA:a.lanc ? a.disp/a.lanc : null, fB:b.fat||0, mB:b.meta||0, dB:b.lanc ? b.disp/b.lanc : null }; });
-  const piorGrid = grids.filter(o=> o.mA).sort((p,q)=> p.fA/p.mA - q.fA/q.mA)[0];
-  // as placas que mais custaram parando no mês, e quanto custaram no anterior
-  const paradas = S.veic.map(x=>{ const a = rA.porPlaca.get(x.placa) || {}, b = rB.porPlaca.get(x.placa) || {};
-    return { x, iA:a.ind||0, vA:a.valor||0, ep:a.ep||0, iB:b.ind||0, mot:Object.entries(a.mot||{}).sort((p,q)=> q[1]-p[1])[0] }; })
-    .filter(r=> r.iA > 0).sort((p,q)=> q.vA - p.vA).slice(0, 10);
-  // rodou e faturou pouco: faturado por dia disponível (5 dias ou mais disponível)
-  const prod = S.veic.map(x=>({ x, p:rA.porPlaca.get(x.placa) })).filter(o=> o.p && o.p.disp >= 5).map(o=>({ ...o, rd:o.p.fat/o.p.disp }));
-  const mediaRd = prod.length ? prod.reduce((a,o)=> a + o.p.fat, 0) / prod.reduce((a,o)=> a + o.p.disp, 0) : 0;
-  const baixos = prod.slice().sort((a,b)=> a.rd - b.rd).slice(0, 7);
-  // o que a operação já explicou: justificativas escritas no Faturamento × meta
-  const justs = ls.filter(l=> S.just[l.x.placa]).sort((a,b)=> b.gap - a.gap).slice(0, 12);
-  const crit = ls.filter(l=> l.sit==='critico').length, aten = ls.filter(l=> l.sit==='atencao').length;
-  const fd = A.fatDia || {}, temDia = Object.keys(fd).length > 0, metaDia = metaA / nA, maxD = Math.max(metaDia, ...Object.values(fd), 1);
-  const dlt = (a, b, menor, fmt) => { if(a==null || b==null || !temB) return ''; const d = a - b; if(Math.abs(d) < 1e-9) return '<span class="rl-d">=</span>';
-    const bom = menor ? d < 0 : d > 0; return `<span class="rl-d ${bom?'bom':'ruim'}">${d>0?'▲':'▼'} ${fmt(Math.abs(d))}</span>`; };
+    return { nm, g:(rA.porMot[nm]||rB.porMot[nm]).g, plan:ehPlanejada(nm), dA:a.dias, vA:a.valor, pA:parc(rA, a.dias), dB:b.dias, pB:parc(rB, b.dias) }; }).sort((x,y)=> y.vA - x.vA || y.dB - x.dB);
+  const grupoMot = plan => { const l = mots.filter(o=> o.plan===plan); return { l, dA:l.reduce((a,o)=> a+o.dA, 0), vA:l.reduce((a,o)=> a+o.vA, 0), pA:l.reduce((a,o)=> a+o.pA, 0), pB:l.reduce((a,o)=> a+o.pB, 0) }; };
+  const gEvit = grupoMot(false), gPlan = grupoMot(true);
+  // grids
+  const grids = Object.keys(S.grids).map(g=>{ const l = ls.filter(x=> x.x.grid===g), a = rA.porGrid[g] || {}, b = rB.porGrid[g] || {};
+    const s = l.reduce((t,x)=>({ meta:t.meta+x.meta, esp:t.esp+x.esp, fat:t.fat+x.fat }), { meta:0, esp:0, fat:0 });
+    return { g, nome:S.grids[g].nome, n:l.length, ...s, pct: fechado ? (s.meta ? s.fat/s.meta : null) : (s.esp ? s.fat/s.esp : null), pB:b.meta ? (b.fat||0)/b.meta : null, dA:a.lanc ? a.disp/a.lanc : null, dB:b.lanc ? b.disp/b.lanc : null }; });
+  const piorGrid = grids.filter(o=> o.pct!=null).sort((p,q)=> p.pct - q.pct)[0];
+  // os 5 conjuntos que mais custaram com parada evitável
+  const placasEvit = S.veic.map(x=>{ const a = rA.porPlaca.get(x.placa) || {}, b = rB.porPlaca.get(x.placa) || {}, dv = metaDe(S.mes, x.grid)/nA;
+    const ev = Object.entries(a.mot||{}).filter(([nm])=> !ehPlanejada(nm)); const dias = ev.reduce((t,e)=> t+e[1], 0);
+    const evB = Object.entries(b.mot||{}).filter(([nm])=> !ehPlanejada(nm)).reduce((t,e)=> t+e[1], 0);
+    return { x, dias, valor:dias*dv, mot:ev.sort((p,q)=> q[1]-p[1])[0], evB }; }).filter(r=> r.dias > 0).sort((p,q)=> q.valor - p.valor || q.dias - p.dias).slice(0, 5);
+  // rodaram e faturaram pouco: com motorista e com algum CT-e (sem CT-e nenhum é sinal de leitura, não de produtividade)
+  const prod = S.veic.map(x=>({ x, p:rA.porPlaca.get(x.placa) })).filter(o=> o.p && o.p.disp >= 5);
+  const semCte = prod.filter(o=> !o.p.fat).length;
+  const prodV = prod.filter(o=> o.p.fat > 0 && (o.x.motorista||'').trim()).map(o=>({ ...o, rd:o.p.fat/o.p.disp }));
+  const mediaRd = prodV.length ? prodV.reduce((a,o)=> a + o.p.fat, 0) / prodV.reduce((a,o)=> a + o.p.disp, 0) : 0;
+  const baixos = prodV.slice().sort((a,b)=> a.rd - b.rd).slice(0, 5);
+  const just = p => S.just[p] ? S.just[p].texto : '';
+  // formatação
   const pct1 = x => x==null||!isFinite(x) ? '–' : (x*100).toFixed(1).replace('.',',')+'%';
   const ppx = x => (x*100).toFixed(1).replace('.',',')+' p.p.';
-  const vRel = x => (x*100).toFixed(0)+'%';
-  const ateTxt = fechado ? `${nA_} inteiro` : `1º a ${ateA} de ${nA_} (faturamento até o dia ${ref})`;
-  // as frases do resumo: montadas dos números, sem opinião
-  const frases = [
-    `Faturamos <b>${fR(fatA)}</b>${metaA?`, <b>${fP(pctMetaA)} da meta</b> de ${fRk(metaA)}`:''}${temB?` (${nB_}: ${fR(rB.fat)}, ${fP(pctMetaB)} da meta${varFat!=null?`; ${varFat>=0?'alta':'queda'} de ${vRel(Math.abs(varFat))}`:''})`:''}.${prev!=null?` No ritmo dos dias que passaram, o mês fecha perto de <b>${fRk(prev)}</b> (${fP(metaA?prev/metaA:null)} da meta).`:''}`,
-    `A disponibilidade média da frota foi <b>${pct1(rA.disp)}</b> dos conjuntos lançados${temB?` (${nB_}: ${pct1(rB.disp)}; ${rA.disp>=rB.disp?'melhorou':'piorou'} ${ppx(Math.abs(rA.disp-rB.disp))})`:''}.`,
-    mot1 ? `A parada custou <b>${fRk(custoA)}</b> de meta que deixou de entrar${temB?` (${nB_}: ${fRk(custoB)})`:''}. O maior motivo foi <b>${esc(mot1.nm.toLowerCase())}</b>: ${fN(mot1.dA)} dias de conjunto parado, ${fRk(mot1.vA)}.` : 'Nenhum conjunto parado no período.',
-    piorGrid ? `O grid mais longe da meta foi <b>${esc(piorGrid.nome)}</b>, com ${fP(piorGrid.fA/piorGrid.mA)} da meta${piorGrid.mB?` (${nB_}: ${fP(piorGrid.fB/piorGrid.mB)})`:''}. ${crit} placas estão abaixo de 50% do ritmo e ${aten} entre 50% e 85%.` : ''
-  ].filter(Boolean);
+  const vRel = x => (x*100).toFixed(1).replace('.',',')+'%';
+  const dlt = (a, b, menor, fmt) => { if(a==null || b==null || !temB) return ''; const d = a - b; if(Math.abs(d) < 1e-9) return '<span class="rl-d">= igual</span>';
+    const bom = menor ? d < 0 : d > 0; return `<span class="rl-d ${bom?'bom':'ruim'}">${d>0?'▲':'▼'} ${fmt(Math.abs(d))} (${bom?'melhorou':'piorou'})</span>`; };
+  const dRef = dm(diaDoMes(S.mes, Math.max(1, ref)));
+  const periodo = fechado ? `${Mai(nA_)} fechado · último CT-e em ${ultEmi ? esc(dm(ultEmi)) : 'data não informada'}` : `Parcial: faturamento até ${esc(dRef)} · status dos conjuntos até ${ateA}/${S.mes.slice(5)}`;
+  // rascunho da leitura (o gestor edita): os números em frases
+  const rascunho = [
+    fechado ? `Faturamos ${fR(fatA)} em ${nA_}, ${fP(pctA)} da meta de ${fRk(metaA)}${temB?` (${nB_}: ${fP(pctB)})`:''}.${varDia!=null?` Por dia faturado foram ${fRk(diaA)}, contra ${fRk(diaB)} em ${nB_} (${varDia>=0?'+':'−'}${vRel(Math.abs(varDia))}).`:''}`
+      : `Até ${dRef}, faturamos ${fR(fatA)}, ${fP(pctA)} do esperado para esses dias. No ritmo atual, o mês fecha perto de ${fRk(prev)} (${fP(metaA?prev/metaA:null)} da meta).${varDia!=null?` Por dia faturado: ${fRk(diaA)}, contra ${fRk(diaB)} em ${nB_} (${varDia>=0?'+':'−'}${vRel(Math.abs(varDia))}).`:''}`,
+    `A disponibilidade foi ${pct1(rA.disp)} dos conjuntos lançados${temB?` (${nB_}: ${pct1(rB.disp)})`:''}.`,
+    `Da meta que não entrou, ${fRk(pEvit)} foi parada evitável${evitMot?` (a maior: ${evitMot[0].toLowerCase()}, ${fRk(evitMot[1].valor)})`:''}, ${fRk(pPlan)} parada planejada (folga, férias, preventiva, aferição, treinamento) e ${resto>0?fRk(resto)+' conjuntos que rodaram abaixo do ritmo':'nada por ritmo: quem rodou faturou acima do esperado'}.`,
+    piorGrid ? `O grid mais longe da meta foi ${piorGrid.nome}, com ${fP(piorGrid.pct)}.` : ''
+  ].filter(Boolean).join('\n');
+  // estado do que o gestor escreve
+  const vazio5 = n => Array.from({length:n}, ()=>({ o:'', quem:'', prazo:'', ganho:'' }));
+  const E = { leitura: reg0 && reg0.leitura || rascunho, acoes:(reg0 && reg0.acoes && reg0.acoes.length ? reg0.acoes : []).concat(vazio5(5)).slice(0,5),
+    pedidos:(reg0 && reg0.pedidos || []).concat(['','','']).slice(0,3), revisado:reg0 && reg0.revisado_em ? reg0 : null };
+  const prometido = (regAnt && regAnt.acoes || []).filter(a=> (a.o||'').trim());
+  E.cobranca = prometido.map((a,i)=>{ const c = (reg0 && reg0.cobranca || [])[i] || {}; return { ...a, status:c.status||'', nota:c.nota||'' }; });
+  const SIT = { feito:['Feito','bom'], andamento:['Em andamento','meio'], nao:['Não feito','ruim'] };
+  const gestor = ehAdmin();
+  const ponteLin = (rot, v, sinal, cls) => `<div class="rl-pt ${cls||''}"><span>${rot}</span><i><u style="width:${espA?Math.min(100, Math.abs(v)/espA*100):0}%"></u></i><b>${sinal}${fRk(Math.abs(v))}</b></div>`;
+  const pintar = ()=>{
+    const acoes = E.acoes.filter(a=> (a.o||'').trim()), pedidos = E.pedidos.filter(p=> (p||'').trim());
+    return `<article class="rl">
+      <section class="rl-pg rl-capa">
+        <header class="rl-top"><img src="logo-transpanorama.png" alt="Transpanorama"><div><small>Torre de Controle - Transpanorama</small><b>Reunião de resultado · gestão de frota</b></div></header>
+        <div class="rl-tit"><small>Resultado do mês</small><h1>${esc(Mai(nA_))} de ${ano}${temB?` <span>× ${esc(nB_)}</span>`:''}</h1><p>${periodo} · ${N} conjuntos na frota · apresentado por ${esc((S.membro&&S.membro.nome)||'gestão de frota')}${E.revisado?'':' · <b class="rl-rasc">RASCUNHO, ainda não revisado</b>'}</p></div>
+        ${incompleto?`<div class="rl-faixa">⚠️ <b>Faturamento incompleto.</b> ${faltaCte?`A planilha tem ${fN(faltaCte)} CT-e a mais do que a Torre.`:`O último CT-e importado é de ${esc(dm(ultEmi))}.`} Importe o relatório de CT-e antes de apresentar.</div>`:''}
+        <div class="rl-kpis">
+          <div><small>Faturado</small><b>${fRk(fatA)}</b><span>${fechado?`${fP(pctA)} da meta de ${fRk(metaA)}`:`${fP(pctA)} do esperado até ${esc(dRef)} · previsão ${fRk(prev)}`}</span><em>por dia faturado: ${fRk(diaA)} ${temB?dlt(diaA, diaB, false, x=> fRk(x)):''}${temB?`<br>${esc(nB_)}: ${fRk(rB.fat)} · ${fP(pctB)} da meta`:''}</em></div>
+          <div><small>Disponibilidade</small><b>${pct1(rA.disp)}</b><span>dos conjuntos lançados ${dlt(rA.disp, rB.disp, false, ppx)}</span><em>em média ${Math.round(rA.lanMedio)} de ${N} lançados por dia${temB?`<br>${esc(nB_)}: ${pct1(rB.disp)}`:''}</em></div>
+          <div><small>Custo da parada por dia</small><b>${fRk(custoDia(rA))}</b><span>meta que deixa de entrar ${dlt(custoDia(rA), custoDia(rB), true, fRk)}</span><em>no mês: ${fRk(rA.custo)} · evitável: ${fRk(gEvit.vA)}${temB?`<br>${esc(nB_)}: ${fRk(custoDia(rB))} por dia`:''}</em></div>
+        </div>
+        <div class="rl-bloco"><h2>Da meta ao faturado${fechado?'':` (até ${esc(dRef)})`}</h2>
+          <div class="rl-ponte">
+            ${ponteLin(fechado?'Meta do mês':'Meta esperada até '+esc(dRef), espA, '', 'base')}
+            ${ponteLin('(−) Parada evitável: corretiva, sem motorista, SSMA, tecnologia', pEvit, '−', 'evit')}
+            ${ponteLin('(−) Parada planejada: folga, férias, preventiva, aferição, treinamento', pPlan, '−', 'plan')}
+            ${ponteLin(resto>=0?'(−) Rodaram abaixo do ritmo: programação, cota, rota':'(+) Rodaram acima do ritmo', resto, resto>=0?'−':'+', 'ritmo')}
+            ${foraA?ponteLin('(+) CT-e em placa fora da frota', foraA, '+', 'fora'):''}
+            ${ponteLin('(=) Faturado', fatA, '', 'tot')}
+          </div><p class="rl-sub">Cada dia parado vale a meta do dia do conjunto. "Abaixo do ritmo" é o que sobra: o conjunto estava disponível e faturou menos que a meta dos dias.</p></div>
+        <div class="rl-leitura"><h2>Leitura do gerente</h2>${E.leitura.split(/\n+/).filter(Boolean).map(p=>`<p>${esc(p)}</p>`).join('')}</div>
+      </section>
+      <section class="rl-pg">
+        <div class="rl-bloco"><h2>O que prometemos em ${esc(nB_)} e o que aconteceu</h2>
+          ${E.cobranca.length?`<table><thead><tr><th>Ação</th><th>Quem</th><th>Prazo</th><th>Situação</th><th>O que aconteceu</th></tr></thead><tbody>
+          ${E.cobranca.map(c=>`<tr><td>${esc(c.o)}</td><td>${esc(c.quem||'–')}</td><td class="n">${c.prazo?esc(fDia(c.prazo)):'–'}</td><td>${c.status?`<span class="rl-sit ${SIT[c.status][1]}">${SIT[c.status][0]}</span>`:'<span class="rl-sub">sem resposta</span>'}</td><td>${esc(c.nota||'')}</td></tr>`).join('')}</tbody></table>`
+          :`<p class="rl-sub">Nenhuma ação registrada no relatório de ${esc(nB_)}. A partir deste mês, as ações abaixo voltam no relatório de ${esc(nC_)} para a cobrança.</p>`}</div>
+        <div class="rl-bloco"><h2>O que vamos fazer em ${esc(nC_)}</h2>
+          ${acoes.length?`<table><thead><tr><th>Ação</th><th>Quem</th><th>Prazo</th><th>Ganho esperado</th></tr></thead><tbody>
+          ${acoes.map(a=>`<tr><td><b>${esc(a.o)}</b></td><td>${esc(a.quem||'–')}</td><td class="n">${a.prazo?esc(fDia(a.prazo)):'–'}</td><td>${esc(a.ganho||'–')}</td></tr>`).join('')}</tbody></table>`:'<p class="rl-vazio">Ações ainda não escritas pelo gestor.</p>'}</div>
+        <div class="rl-bloco rl-pedidos"><h2>O que pedimos à diretoria</h2>
+          ${pedidos.length?`<ol>${pedidos.map(p=>`<li>${esc(p)}</li>`).join('')}</ol>`:'<p class="rl-vazio">Nenhuma decisão pedida neste mês.</p>'}</div>
+        <div class="rl-bloco"><h2>Faturamento por grid</h2>
+          <table><thead><tr><th>Grid</th><th class="n">Conj.</th><th class="n">Faturado</th><th class="n">${fechado?'% da meta':'% do esperado'}</th>${temB?`<th class="n">${esc(ab(nB_))}: % da meta</th>`:''}<th class="n">Disponib.</th>${temB?`<th class="n">${esc(ab(nB_))}: disponib.</th>`:''}</tr></thead><tbody>
+          ${grids.map(o=>`<tr><td class="nw"><b>${esc(o.nome)}</b></td><td class="n">${o.n}</td><td class="n">${fRk(o.fat)}</td><td class="n"><b class="${o.pct!=null&&o.pct<.85?'rl-ruim':''}">${fP(o.pct)}</b></td>${temB?`<td class="n">${fP(o.pB)}</td>`:''}<td class="n">${pct1(o.dA)}</td>${temB?`<td class="n">${pct1(o.dB)}</td>`:''}</tr>`).join('')}
+          ${foraA||foraB?`<tr><td class="nw">Fora da frota</td><td class="n">${Object.keys(S.foraPlacas||{}).length}</td><td class="n">${fRk(foraA)}</td><td class="n">–</td>${temB?`<td class="n">${foraB>=500?fRk(foraB)+' faturados':'–'}</td>`:''}<td></td>${temB?'<td></td>':''}</tr>`:''}
+          <tr class="rl-tot"><td>Total</td><td class="n">${N}</td><td class="n">${fRk(fatA)}</td><td class="n">${fP(pctA)}</td>${temB?`<td class="n">${fP(pctB)}</td>`:''}<td class="n">${pct1(rA.disp)}</td>${temB?`<td class="n">${pct1(rB.disp)}</td>`:''}</tr>
+          </tbody></table><p class="rl-sub">% da meta só com as placas da frota (o CT-e em placa fora da frota aparece separado).</p></div>
+      </section>
+      <section class="rl-pg">
+        <div class="rl-bloco"><h2>Por que os conjuntos pararam</h2><p class="rl-sub">Dias de conjunto parado e a meta que deixou de entrar. A % é sobre os conjuntos lançados, para os dois meses ficarem na mesma régua.</p>
+          <table><thead><tr><th>Motivo</th><th class="n">Dias</th><th class="n">R$ que não entrou</th><th class="n">% ${esc(ab(nA_))}</th>${temB?`<th class="n">% ${esc(ab(nB_))}</th><th>Variação</th>`:''}</tr></thead><tbody>
+          ${[[false,gEvit,'Parada evitável'],[true,gPlan,'Parada planejada']].map(([pl,g,rot])=> g.l.length ? `<tr class="rl-grp"><td>${rot}</td><td class="n">${fN(g.dA)}</td><td class="n">${fRk(g.vA)}</td><td class="n">${pct1(g.pA)}</td>${temB?`<td class="n">${pct1(g.pB)}</td><td>${dlt(g.pA, g.pB, true, ppx)}</td>`:''}</tr>
+            ${g.l.map(o=>`<tr><td class="rl-ind"><i class="rl-cor" style="background:${COR_G[o.g]||'#999'}"></i>${esc(o.nm)}</td><td class="n">${fN(o.dA)}</td><td class="n">${fRk(o.vA)}</td><td class="n">${pct1(o.pA)}</td>${temB?`<td class="n">${pct1(o.pB)}</td><td>${dlt(o.pA, o.pB, true, ppx)}</td>`:''}</tr>`).join('')}` : '').join('')}
+          </tbody></table></div>
+        <div class="rl-bloco"><h2>Os 5 conjuntos que mais custaram com parada evitável</h2>
+          <table><thead><tr><th>Placa</th><th>Grid</th><th class="n">Dias</th><th>Motivo principal</th>${temB?`<th>Em ${esc(ab(nB_))}</th>`:''}<th class="n">Custo</th><th>Causa / o que fizemos</th></tr></thead><tbody>
+          ${placasEvit.map(r=>`<tr><td class="mono nw"><b>${esc(r.x.placa)}</b></td><td>${esc((S.grids[r.x.grid]||{}).nome||'')}</td><td class="n">${r.dias}</td><td>${r.mot?esc(r.mot[0]):''}</td>${temB?`<td>${r.evB?`<b class="rl-ruim">repetiu (${r.evB} d)</b>`:'não'}</td>`:''}<td class="n"><b>${fRk(r.valor)}</b></td><td class="rl-just">${esc(just(r.x.placa))||'<span class="rl-sub">sem justificativa</span>'}</td></tr>`).join('') || '<tr><td colspan="7">Nenhuma parada evitável.</td></tr>'}
+          </tbody></table></div>
+        <div class="rl-bloco"><h2>Os 5 que rodaram e faturaram menos</h2><p class="rl-sub">Faturado por dia disponível (5 dias ou mais disponível). Média da frota: ${fR(mediaRd)} por dia. Rodar e faturar pouco é programação, cota ou rota.${semCte?` <b>${semCte} conjuntos ficaram disponíveis e não têm nenhum CT-e no mês: conferir se o CT-e saiu em outra placa.</b>`:''}</p>
+          <table><thead><tr><th>Placa</th><th>Grid</th><th class="n">Dias disp.</th><th class="n">Faturado</th><th class="n">Por dia</th><th class="n">Da média</th><th>Causa / o que fizemos</th></tr></thead><tbody>
+          ${baixos.map(o=>`<tr><td class="mono nw"><b>${esc(o.x.placa)}</b></td><td>${esc((S.grids[o.x.grid]||{}).nome||'')}</td><td class="n">${o.p.disp}</td><td class="n">${fRk(o.p.fat)}</td><td class="n"><b>${fR(o.rd)}</b></td><td class="n">${fP(mediaRd?o.rd/mediaRd:null)}</td><td class="rl-just">${esc(just(o.x.placa))||'<span class="rl-sub">sem justificativa</span>'}</td></tr>`).join('') || '<tr><td colspan="7">Poucos dias para medir.</td></tr>'}
+          </tbody></table></div>
+        <footer class="rl-nota">Disponível = rodando ou parado com cota, sobre os conjuntos lançados nos dias com mais da metade da frota lançada (a mesma conta do Painel e da Análise). Custo da parada = meta do conjunto ÷ dias do mês, por dia parado: é a meta que não entrou, não o prejuízo contábil. Faturamento de ${esc(nA_)}: ${S.fatImportado?`relatório de CT-e importado em ${esc(fDiaHora(S.fatImportado))} (${fN(S.fatLinhas)} CT-e)`:'planilha do mês'}${temB?`; de ${esc(nB_)}: planilha do mês, sem data de emissão`:''}. A Torre ainda não tem custo de manutenção, diesel, volume transportado nem frete médio.
+          <span>Torre de Controle - Transpanorama · Método Torre de Controle · Capacity Case</span></footer>
+      </section>
+    </article>`; };
+  const linA = (a,i)=> `<div class="rle-ac"><input data-a="${i}" data-k="o" placeholder="Ação ${i+1} (ex.: oficina terceira para a corretiva do Japão)" value="${esc(a.o||'')}"><input data-a="${i}" data-k="quem" placeholder="Quem" value="${esc(a.quem||'')}"><input data-a="${i}" data-k="prazo" type="date" value="${esc(a.prazo||'')}" aria-label="Prazo"><input data-a="${i}" data-k="ganho" placeholder="Ganho esperado (R$ ou p.p.)" value="${esc(a.ganho||'')}"></div>`;
+  const form = gestor ? `<details class="rl-edit" ${E.revisado?'':'open'}><summary><b>✍️ Antes de levar: o que você vai dizer</b> <span>${E.revisado?`revisado por ${esc(E.revisado.revisado_por||'')} em ${esc(fDiaHora(E.revisado.revisado_em))}`:'escreva, salve e marque como revisado'}</span></summary>
+      <label>Leitura do gerente <small>o sistema escreveu um rascunho com os números; troque pela sua explicação (o porquê e o que mudou)</small><textarea id="rle-leit" rows="6">${esc(E.leitura)}</textarea></label>
+      ${E.cobranca.length?`<div><b>O que prometemos em ${esc(nB_)}: o que aconteceu?</b>${E.cobranca.map((c,i)=>`<div class="rle-cb"><span>${esc(c.o)}</span><select data-c="${i}" data-k="status"><option value="">situação…</option>${Object.entries(SIT).map(([k,v])=>`<option value="${k}" ${c.status===k?'selected':''}>${v[0]}</option>`).join('')}</select><input data-c="${i}" data-k="nota" placeholder="o que aconteceu" value="${esc(c.nota||'')}"></div>`).join('')}</div>`:''}
+      <div><b>O que vamos fazer em ${esc(nC_)}</b> <small>até 5, com dono e prazo; elas voltam no relatório de ${esc(nC_)} para a cobrança</small>${E.acoes.map(linA).join('')}</div>
+      <div><b>O que pedimos à diretoria</b> <small>até 3 decisões</small>${E.pedidos.map((p,i)=>`<input data-p="${i}" placeholder="Decisão ${i+1} (ex.: aprovar a contratação de 4 motoristas folguistas)" value="${esc(p||'')}">`).join('')}</div>
+      <div class="rle-bt"><button class="btn" type="button" id="rle-salvar">Salvar</button><button class="btn pri" type="button" id="rle-rev">Revisei: pronto para levar</button><button class="btn" type="button" id="rle-rasc">Voltar ao rascunho dos números</button></div></details>` : '';
   const box = document.createElement('div'); box.id = 'rel'; box.setAttribute('role','dialog'); box.setAttribute('aria-label','Relatório do mês');
   box.innerHTML = `<div class="rl-barra"><b>Relatório de ${esc(nA_)} para a diretoria</b><span class="grow"></span>
       <button class="btn pri" type="button" id="rl-pdf">Salvar em PDF / imprimir</button><button class="btn" type="button" id="rl-x">Fechar</button></div>
-    <div class="rl-dica">No celular: toque em "Salvar em PDF / imprimir" e escolha <b>Salvar como PDF</b> na impressora. No computador: destino <b>Salvar como PDF</b>, papel A4.</div>
-    <article class="rl">
-      <section class="rl-pg rl-capa">
-        <header class="rl-top"><img src="logo-transpanorama.png" alt="Transpanorama"><div><small>Torre de Controle - Transpanorama</small><b>Gestão de frota</b></div></header>
-        <div class="rl-tit"><small>Resultado do mês</small><h1>${esc(nA_.charAt(0).toUpperCase()+nA_.slice(1))} de ${ano}${temB?` <span>× ${esc(nB_)}</span>`:''}</h1><p>${esc(ateTxt)} · ${N} conjuntos na frota · gerado em ${esc(fDiaHora(new Date().toISOString()))}</p></div>
-        <div class="rl-kpis">
-          <div><small>Faturado</small><b>${fRk(fatA)}</b><span>${fP(pctMetaA)} da meta de ${fRk(metaA)}</span>${temB?`<em>${nB_}: ${fRk(rB.fat)} · ${fP(pctMetaB)} da meta</em>`:''}</div>
-          ${prev!=null?`<div><small>Previsão de fechamento</small><b>${fRk(prev)}</b><span>${fP(metaA?prev/metaA:null)} da meta · no ritmo atual</span><em>esperado até o dia ${ref}: ${fRk(espA)}</em></div>`
-            :`<div><small>Contra ${esc(nB_)}</small><b>${varFat==null?'–':(varFat>=0?'+':'−')+vRel(Math.abs(varFat))}</b><span>no faturamento</span><em>${temB?fR(fatA - rB.fat)+' de diferença':''}</em></div>`}
-          <div><small>Disponibilidade média</small><b>${pct1(rA.disp)}</b><span>dos conjuntos lançados ${dlt(rA.disp, rB.disp, false, ppx)}</span>${temB?`<em>${nB_}: ${pct1(rB.disp)}</em>`:''}</div>
-          <div><small>Custo da parada</small><b>${fRk(custoA)}</b><span>meta que deixou de entrar ${dlt(custoA, custoB, true, fRk)}</span>${temB?`<em>${nB_}: ${fRk(custoB)}</em>`:''}</div>
-        </div>
-        <div class="rl-resumo"><h2>O mês em ${frases.length} frases</h2><ol>${frases.map(f=>`<li>${f}</li>`).join('')}</ol></div>
-        <div class="rl-bloco"><h2>Faturamento por grid</h2>
-          <table><thead><tr><th>Grid</th><th class="n">Conjuntos</th><th class="n">Meta ${esc(nA_.slice(0,3))}.</th><th class="n">Faturado ${esc(nA_.slice(0,3))}.</th><th class="n">% da meta</th>${temB?`<th class="n">Faturado ${esc(nB_.slice(0,3))}.</th><th class="n">% da meta ${esc(nB_.slice(0,3))}.</th><th class="n">Variação</th>`:''}<th class="n">Disponib.</th></tr></thead><tbody>
-          ${grids.map(o=>`<tr><td><b>${esc(o.nome)}</b></td><td class="n">${o.n}</td><td class="n">${fRk(o.mA)}</td><td class="n">${fRk(o.fA)}</td><td class="n"><b class="${o.mA&&o.fA/o.mA<.85?'rl-ruim':''}">${fP(o.mA?o.fA/o.mA:null)}</b></td>${temB?`<td class="n">${fRk(o.fB)}</td><td class="n">${fP(o.mB?o.fB/o.mB:null)}</td><td class="n">${o.fB && fechado?dlt(o.fA/o.fB, 1, false, vRel):''}</td>`:''}<td class="n">${pct1(o.dA)}</td></tr>`).join('')}
-          ${S.fatFora?`<tr><td>Placas fora da frota</td><td class="n">${Object.keys(S.foraPlacas||{}).length}</td><td class="n">–</td><td class="n">${fRk(S.fatFora)}</td><td></td>${temB?'<td></td><td></td><td></td>':''}<td></td></tr>`:''}
-          <tr class="rl-tot"><td>Total</td><td class="n">${N}</td><td class="n">${fRk(metaA)}</td><td class="n">${fRk(fatA)}</td><td class="n">${fP(pctMetaA)}</td>${temB?`<td class="n">${fRk(rB.fat)}</td><td class="n">${fP(pctMetaB)}</td><td class="n">${varFat!=null?dlt(varFat+1, 1, false, vRel):''}</td>`:''}<td class="n">${pct1(rA.disp)}</td></tr>
-          </tbody></table></div>
-      </section>
-      <section class="rl-pg">
-        <div class="rl-bloco"><h2>Por que os conjuntos pararam</h2><p class="rl-sub">Dias de conjunto parado em cada motivo e quanto de meta deixou de entrar. A % é sobre os conjuntos lançados, para os dois meses ficarem na mesma régua.</p>
-          <table><thead><tr><th>Motivo</th><th class="n">Dias ${esc(nA_.slice(0,3))}.</th><th class="n">% ${esc(nA_.slice(0,3))}.</th><th class="n">R$ ${esc(nA_.slice(0,3))}.</th>${temB?`<th class="n">Dias ${esc(nB_.slice(0,3))}.</th><th class="n">% ${esc(nB_.slice(0,3))}.</th><th class="n">R$ ${esc(nB_.slice(0,3))}.</th><th class="n">Variação da %</th>`:''}</tr></thead><tbody>
-          ${mots.map(o=>`<tr><td><i class="rl-cor" style="background:${COR_G[o.g]||'#999'}"></i>${esc(o.nm)}</td><td class="n">${fN(o.dA)}</td><td class="n">${pct1(o.pA)}</td><td class="n"><b>${fRk(o.vA)}</b></td>${temB?`<td class="n">${fN(o.dB)}</td><td class="n">${pct1(o.pB)}</td><td class="n">${fRk(o.vB)}</td><td class="n">${dlt(o.pA, o.pB, true, ppx)}</td>`:''}</tr>`).join('') || `<tr><td colspan="8">Sem paradas.</td></tr>`}
-          <tr class="rl-tot"><td>Total parado</td><td class="n">${fN(rA.ind)}</td><td class="n">${pct1(parc(rA, rA.ind))}</td><td class="n">${fRk(custoA)}</td>${temB?`<td class="n">${fN(rB.ind)}</td><td class="n">${pct1(parc(rB, rB.ind))}</td><td class="n">${fRk(custoB)}</td><td class="n">${dlt(parc(rA, rA.ind), parc(rB, rB.ind), true, ppx)}</td>`:''}</tr>
-          </tbody></table>
-          <div class="rl-barras">${mots.filter(o=> o.vA).slice(0, 8).map(o=>`<div><span>${esc(o.nm)}</span><i><u style="width:${mots[0].vA?o.vA/Math.max(...mots.map(m=>m.vA))*100:0}%;background:${COR_G[o.g]||'#999'}"></u></i><b>${fRk(o.vA)}</b></div>`).join('')}</div></div>
-        ${temDia?`<div class="rl-bloco"><h2>Faturamento por dia em ${esc(nA_)}</h2><p class="rl-sub">Pela data de emissão do CT-e. Verde = bateu a meta do dia (${fRk(metaDia)}, a linha tracejada).</p>
-          <div class="rl-dias" style="--n:${nA}">${Array.from({length:nA},(_,i)=>{ const d = diaDoMes(S.mes,i+1), val = fd[d] || 0;
-            return `<div><i style="height:${val/maxD*100}%;background:${val>=metaDia?'#2e7d4f':'#8a6d3b'}"></i></div>`; }).join('')}<span style="bottom:${metaDia/maxD*100}%"></span></div>
-          <div class="rl-eixo" style="--n:${nA}">${Array.from({length:nA},(_,i)=>`<span>${(i+1)===1||(i+1)%5===0?i+1:''}</span>`).join('')}</div></div>`:''}
-      </section>
-      <section class="rl-pg">
-        <div class="rl-bloco"><h2>Os conjuntos que mais custaram parando</h2><p class="rl-sub">Ordenados pela meta que deixou de entrar em ${esc(nA_)}.</p>
-          <table><thead><tr><th>Placa</th><th>Motorista</th><th>Grid</th><th class="n">Dias parado</th>${temB?`<th class="n">Em ${esc(nB_.slice(0,3))}.</th>`:''}<th class="n">Manutenções</th><th>Motivo principal</th><th class="n">Custo</th></tr></thead><tbody>
-          ${paradas.map(r=>`<tr><td class="mono"><b>${esc(r.x.placa)}</b></td><td>${esc(r.x.motorista||'–')}</td><td>${esc((S.grids[r.x.grid]||{}).nome||'')}</td><td class="n">${r.iA}</td>${temB?`<td class="n">${r.iB||'–'}</td>`:''}<td class="n">${r.ep||''}</td><td>${r.mot?esc(r.mot[1]+' dias de '+r.mot[0].toLowerCase()):''}</td><td class="n"><b>${fRk(r.vA)}</b></td></tr>`).join('') || '<tr><td colspan="8">Ninguém parado.</td></tr>'}
-          </tbody></table></div>
-        <div class="rl-bloco"><h2>Rodaram, mas faturaram pouco</h2><p class="rl-sub">Faturado por dia disponível (só quem ficou 5 dias ou mais disponível). Média da frota: ${fR(mediaRd)} por dia. Parar muito é manutenção ou motorista; rodar e faturar pouco é programação, cota ou rota.</p>
-          <table><thead><tr><th>Placa</th><th>Motorista</th><th>Grid</th><th class="n">Dias disponível</th><th class="n">Faturado</th><th class="n">Por dia</th><th class="n">Da média</th></tr></thead><tbody>
-          ${baixos.map(o=>`<tr><td class="mono"><b>${esc(o.x.placa)}</b></td><td>${esc(o.x.motorista||'–')}</td><td>${esc((S.grids[o.x.grid]||{}).nome||'')}</td><td class="n">${o.p.disp}</td><td class="n">${fRk(o.p.fat)}</td><td class="n"><b>${fR(o.rd)}</b></td><td class="n">${fP(mediaRd?o.rd/mediaRd:null)}</td></tr>`).join('') || '<tr><td colspan="7">Poucos dias para medir.</td></tr>'}
-          </tbody></table></div>
-        ${justs.length?`<div class="rl-bloco"><h2>O que a operação explicou</h2><p class="rl-sub">Justificativas escritas no Faturamento × meta para as placas abaixo do esperado.</p>
-          <table><thead><tr><th>Placa</th><th class="n">Ritmo</th><th class="n">Falta</th><th>Justificativa</th></tr></thead><tbody>
-          ${justs.map(l=>`<tr><td class="mono"><b>${esc(l.x.placa)}</b></td><td class="n">${fP(l.ritmo)}</td><td class="n">${l.gap>0?fRk(l.gap):'–'}</td><td class="rl-just">${esc(S.just[l.x.placa].texto)}</td></tr>`).join('')}
-          </tbody></table></div>`:''}
-        <footer class="rl-nota"><b>Como os números são contados.</b> Disponível = rodando ou parado com cota, sobre os conjuntos lançados no dia. Meta proporcional: conjunto que entrou no meio do mês conta a partir do primeiro lançamento. Custo da parada = meta do mês do conjunto ÷ dias do mês, por dia parado (é a meta que deixou de entrar, não o prejuízo contábil).
-          Faturamento: ${S.fatImportado?`relatório de CT-e importado em ${esc(fDiaHora(S.fatImportado))} (${fN(S.fatLinhas)} CT-e)`:`planilha de ${esc(nA_)}${S.ultimaLeitura?', lida em '+esc(fDiaHora(S.ultimaLeitura)):''}`}. Status dos conjuntos: lançados pelos programadores na Torre.
-          <span>Torre de Controle - Transpanorama · Método Torre de Controle · Capacity Case</span></footer>
-      </section>
-    </article>`;
+    <div class="rl-dica">PDF: toque em "Salvar em PDF / imprimir" e escolha <b>Salvar como PDF</b> (papel A4).</div>
+    ${form}<div id="rl-folhas">${pintar()}</div>`;
   document.body.appendChild(box); document.body.classList.add('rl-aberto'); window.scrollTo(0,0);
+  const repintar = ()=>{ $('#rl-folhas', box).innerHTML = pintar(); };
+  const ler = ()=>{ if(!gestor) return;
+    E.leitura = $('#rle-leit', box).value;
+    $$('[data-a]', box).forEach(i=> E.acoes[+i.dataset.a][i.dataset.k] = i.value.trim());
+    $$('[data-p]', box).forEach(i=> E.pedidos[+i.dataset.p] = i.value.trim());
+    $$('[data-c]', box).forEach(i=> E.cobranca[+i.dataset.c][i.dataset.k] = i.value.trim()); };
+  let tm; box.addEventListener('input', e=>{ if(!e.target.closest('.rl-edit')) return; clearTimeout(tm); tm = setTimeout(()=>{ ler(); repintar(); }, 400); });
+  box.addEventListener('change', e=>{ if(e.target.closest('.rl-edit')){ ler(); repintar(); } });
+  const salvar = async rev => { ler();
+    const linha = { competencia:diaDoMes(S.mes,1), leitura:E.leitura, acoes:E.acoes.filter(a=> (a.o||'').trim()), pedidos:E.pedidos.filter(p=> (p||'').trim()),
+      cobranca:E.cobranca.map(c=>({ o:c.o, quem:c.quem||'', prazo:c.prazo||'', status:c.status||'', nota:c.nota||'' })), atualizado_por:S.email, atualizado_em:new Date().toISOString() };
+    if(rev){ linha.revisado_por = S.email; linha.revisado_em = linha.atualizado_em; }
+    const { data, error } = await sb.from('frt_relatorio_mes').upsert(linha).select().maybeSingle();
+    if(error){ toast('Não salvou: '+error.message); return false; }
+    if(rev){ E.revisado = data || linha; const s = $('.rl-edit summary span', box); if(s) s.textContent = 'revisado agora'; $('.rl-edit', box).open = false; }
+    repintar(); toast(rev ? 'Revisado. Agora é só salvar em PDF.' : 'Salvo.'); window.FR_uso && window.FR_uso('relatorio', rev?'revisou':'salvou', { mes:S.mes }); return true; };
+  if(gestor){
+    $('#rle-salvar', box).addEventListener('click', ()=> salvar(false));
+    $('#rle-rev', box).addEventListener('click', ()=> salvar(true));
+    $('#rle-rasc', box).addEventListener('click', ()=>{ if(!confirm('Trocar a leitura que está no campo pelo rascunho dos números?')) return; $('#rle-leit', box).value = rascunho; ler(); repintar(); });
+  }
   const fechar = ()=>{ box.remove(); document.body.classList.remove('rl-aberto'); };
   $('#rl-x', box).addEventListener('click', fechar);
-  $('#rl-pdf', box).addEventListener('click', ()=>{ window.FR_uso && window.FR_uso('relatorio', 'pdf', { mes:S.mes });
+  $('#rl-pdf', box).addEventListener('click', async ()=>{
+    if(gestor && !E.revisado && !confirm('O relatório ainda está como RASCUNHO (você não marcou "Revisei"). Marcar como revisado e salvar em PDF?')) return;
+    if(gestor && !E.revisado && !(await salvar(true))) return;
+    if(gestor && E.revisado) await salvar(true);
+    window.FR_uso && window.FR_uso('relatorio', 'pdf', { mes:S.mes });
     const t = document.title; document.title = `Transpanorama - Resultado de ${nA_} ${ano}`; window.print(); setTimeout(()=> document.title = t, 1500); });
 }
 window.relatorioMes = relatorioMes;
@@ -987,7 +1066,7 @@ function renderPainel(){
   // meio do mês ou que ainda não foi lançado não conta como indisponível)
   const pctDe = r => r.fechado && r.lanc ? r.disp / r.lanc : null;
   const comDado = porDia.filter(r=> r.fechado && r.lanc);
-  const media = comDado.length ? comDado.reduce((a,r)=> a + r.disp/r.lanc, 0) / comDado.length : null;
+  const media = comDado.length ? comDado.reduce((a,r)=> a + r.disp, 0) / comDado.reduce((a,r)=> a + r.lanc, 0) : null;   // mesma conta da Análise e do relatório
   const hj = comDado[comDado.length-1], aberto = porDia.length && !porDia[porDia.length-1].fechado ? porDia[porDia.length-1] : null;
   // faturamento: as mesmas linhas da tela Faturamento × meta
   const todas = linhasFat(), fl = todas.filter(l=> !g || l.x.grid===g);
