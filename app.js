@@ -28,7 +28,7 @@ const GRUPO_DE = { 'Rodando':'rodando', 'Disponível parado':'parado', 'Manuten�
 const SIGLA = { 'D|CARREGAMENTO':'CAR', 'D|DESCA|TRSIT':'VIA', 'D|DESCARGA':'DES', 'D|ORIGE|TRSIT':'VOL', 'D|SCOTA':'COT', 'D|36H':'36H', 'I|MNT|CORR':'MC', 'I|MNT|PREV':'MP',
   'I|AFERICOES':'AF', 'I|TECNOLOGIA':'TEC', 'I|FOLGA':'FOL', 'I|FERIAS':'FÉR', 'I|SEM MOTORISTA':'S/M', 'I|SSMA':'SS', 'I|SSMA|TREIN':'TR' };
 const FERIADOS = ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'];
-const S = { email:'', membro:null, view:'apresentacao', mes:'', dia:'', veic:[], status:{}, grids:{}, metas:{}, dias:new Map(), fat:{}, fatFora:0, fatLinhas:0,
+const S = { email:'', membro:null, view:'apresentacao', mes:'', dia:'', veic:[], status:{}, grids:{}, metas:{}, dias:new Map(), fat:{}, fatFora:0, fatLinhas:0, just:{}, foraPlacas:{}, fatDia:{},   // vazios de saída: o Faturamento pode abrir antes de o mês terminar de carregar (erro do Marcos, 30/11 15:34)
   progs:[], f:{ busca:'', prog:'', grid:'', op:'', chip:'', res:null }, fatF:{ sit:'', grid:'' }, sugestoes:[], novidades:[] };
 
 /* ---------- utilidades ---------- */
