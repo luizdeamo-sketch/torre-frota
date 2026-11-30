@@ -201,6 +201,7 @@ async function carregarMes(){
   if(ehAdmin()){ const { data } = await sb.from('frt_sync_log').select('em,resumo').eq('mes', S.mes).eq('ok', true).order('em', { ascending:false, nullsFirst:false }).limit(1);
     const r = data && data[0]; if(r && r.resumo && r.resumo.total) S.planilha = { em:r.em, cte:r.resumo.total.cte, valor:r.resumo.total.faturado };
     if(S.fatImportadoPor){ const m = (await sb.from('frt_membros').select('nome').eq('email', S.fatImportadoPor).maybeSingle()).data; S.fatImportadoNome = m && m.nome ? m.nome.split(' ')[0] : ''; } }
+  if(S.membro) avisoTopo();
   S.fat = {}; S.fatLinhas = fat.length; const placas = new Set(S.veic.map(v=>v.placa)); S.fatFora = 0;
   S.fatDia = {}; S.cacheMes = {};
   S.foraPlacas = {};
@@ -284,13 +285,23 @@ const AVISOS = [
   { id:'dezembro-aberto', ate:'2026-12-07', so:['programador','admin'],
     html: ()=> `📅 <b>Dezembro já está aberto na Torre.</b> Lance o planejamento de dezembro direto aqui: na tela <b>Hoje</b>, use a seta <b>›</b> para chegar em dezembro e marque o que já se sabe (férias, manutenção, folga), com <b>Repetir até</b> para vários dias de uma vez. No dia, é só clicar em <b>Repetir ontem</b> e mudar o que mudou.` } ];
 function avisoTopo(){
-  const box = $('#aviso-topo'), pap = S.membro ? S.membro.papel : '';
-  const a = AVISOS.find(x=> hojeISO() <= x.ate && x.so.includes(pap) && !lsGet('frt_aviso:'+x.id+':'+S.email, ''));
+  const box = $('#aviso-topo'); if(!box || !S.membro) return;
+  const pap = S.membro.papel;
+  // Pedido do Luiz (30/11): avisar o gestor pelo próprio sistema quando a planilha tem mais CT-e do que a Torre
+  // (depois que ele importa pelo botão, a planilha não substitui mais o faturamento). Some sozinho quando ele importa;
+  // "Depois" esconde só até a próxima entrada.
+  const pl = S.planilha, aMais = pl && S.fatImportado && pl.cte > S.fatLinhas ? pl.cte - S.fatLinhas : 0;
+  const dinamicos = aMais && ehAdmin() && S.mes===hojeISO().slice(0,7) && !S._avFatDepois ? [{ id:'fat-'+pl.cte, tipo:'fat',
+    html: ()=> `💰 <b>O faturamento da Torre está desatualizado.</b> A planilha já tem <b>${fN(pl.cte)} CT-e (${fRk(pl.valor)})</b>, e a Torre está com ${fN(S.fatLinhas)} da última importação (${fDiaHora(S.fatImportado)}): faltam ${fN(aMais)} CT-e. Importe o relatório de novo para o Painel, o ritmo e a previsão ficarem certos.` }] : [];
+  const a = dinamicos[0] || AVISOS.find(x=> hojeISO() <= x.ate && x.so.includes(pap) && !lsGet('frt_aviso:'+x.id+':'+S.email, ''));
   if(!a){ box.hidden = true; return; }
-  box.innerHTML = `<div class="grow">${a.html()}</div><button class="btn sm" type="button" id="av-hoje">Ir para Hoje</button><button class="btn sm" type="button" id="av-x" aria-label="Fechar o aviso">Entendi</button>`;
+  box.innerHTML = a.tipo==='fat'
+    ? `<div class="grow">${a.html()}</div><button class="btn sm pri" type="button" id="av-imp">Importar agora</button><button class="btn sm" type="button" id="av-x" aria-label="Fechar o aviso">Depois</button>`
+    : `<div class="grow">${a.html()}</div><button class="btn sm" type="button" id="av-hoje">Ir para Hoje</button><button class="btn sm" type="button" id="av-x" aria-label="Fechar o aviso">Entendi</button>`;
   box.hidden = false;
-  $('#av-hoje', box).addEventListener('click', ()=> irPara('hoje'));
-  $('#av-x', box).addEventListener('click', ()=>{ lsSet('frt_aviso:'+a.id+':'+S.email, '1'); box.hidden = true; window.FR_uso && window.FR_uso('aviso', 'fechou', { id:a.id }); });
+  const ih = $('#av-hoje', box); if(ih) ih.addEventListener('click', ()=> irPara('hoje'));
+  const ii = $('#av-imp', box); if(ii) ii.addEventListener('click', ()=>{ irPara('faturamento'); modalImportarFaturamento(); window.FR_uso && window.FR_uso('aviso', 'importar', { id:a.id }); });
+  $('#av-x', box).addEventListener('click', ()=>{ if(a.tipo==='fat') S._avFatDepois = true; else lsSet('frt_aviso:'+a.id+':'+S.email, '1'); box.hidden = true; window.FR_uso && window.FR_uso('aviso', 'fechou', { id:a.id }); avisoTopo(); });
 }
 // meta do veículo no mês; mês sem meta cadastrada usa a do último mês que tem (igual ao que o sync faz com a planilha)
 function metaDe(mes, grid){
