@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="202611300946">
+<meta name="app-build" content="202611300951">
 <title>Torre de Controle - Transpanorama</title>
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -435,6 +435,11 @@ body.rl-aberto{overflow:hidden}
 #rel{position:fixed;inset:0;z-index:300;overflow:auto;background:#e9e6e1;color:#1d1d1f;padding:0 0 40px}
 .rl-barra{position:sticky;top:0;z-index:2;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:#530115;color:#fff;border-bottom:3px solid #af8f28}
 .rl-dica{padding:8px 16px;font-size:13px;color:#4a413b}
+/* botões do relatório com cor fixa: no tema escuro os .btn herdavam texto claro sobre fundo claro (o "Fechar" sumia) */
+#rel .btn{background:#fff;color:#1d1d1f;border:1px solid #cfc8b8;font-weight:700}
+#rel .btn.pri{background:#530115;color:#fff;border-color:#530115}
+#rel .rl-barra .btn{background:#fff;color:#530115;border-color:#fff}
+#rel .rl-barra .btn.pri{background:#af8f28;color:#1d1d1f;border-color:#af8f28}
 .rl-edit{margin:0 16px 14px;background:#fff;border:2px solid #af8f28;border-radius:8px;padding:12px 16px;display:grid;gap:12px;color:#1d1d1f}
 .rl-edit summary{cursor:pointer;display:flex;gap:10px;flex-wrap:wrap;align-items:baseline} .rl-edit summary span{font-size:13px;color:#5a5048}
 .rl-edit[open]{display:grid} .rl-edit label,.rl-edit>div{display:grid;gap:6px;font-weight:700;font-size:14px}
@@ -571,7 +576,7 @@ body.rl-aberto{overflow:hidden}
 <div id="modal-root"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=202611300946"></script>
-<script src="acompanhante.js?v=202611300946"></script>
+<script src="app.js?v=202611300951"></script>
+<script src="acompanhante.js?v=202611300951"></script>
 </body>
 </html>
