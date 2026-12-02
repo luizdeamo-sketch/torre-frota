@@ -282,6 +282,9 @@ function render(){
 
 // Aviso fixo no topo para quem entrar (pedido do Luiz, 24/11): dezembro aberto para planejar. Some ao fechar ou na data.
 const AVISOS = [
+  // pedido do Luiz (02/12): dezembro começou sem planilha; os 219 conjuntos foram desenhados com o status de 30/11 em 01 e 02/12
+  { id:'dezembro-desenhado', ate:'2026-12-09', so:['admin'],
+    html: ()=> `📅 <b>Marcos, dezembro já está desenhado na Torre.</b> Como a planilha de dezembro ainda não chegou, copiamos o status de <b>30/11</b> de cada um dos 219 conjuntos para <b>01/12 e 02/12</b>, para o mês não começar em branco. Confira no <b>Quadro</b> e corrija só o que mudou; daqui para a frente, os programadores lançam na tela <b>Hoje</b> com <b>Repetir ontem</b>. Se o time abriu uma planilha de dezembro, compartilhe com a gente que ela passa a ser lida como a de novembro.` },
   { id:'dezembro-aberto', ate:'2026-12-07', so:['programador','admin'],
     html: ()=> `📅 <b>Dezembro já está aberto na Torre.</b> Lance o planejamento de dezembro direto aqui: na tela <b>Hoje</b>, use a seta <b>›</b> para chegar em dezembro e marque o que já se sabe (férias, manutenção, folga), com <b>Repetir até</b> para vários dias de uma vez. No dia, é só clicar em <b>Repetir ontem</b> e mudar o que mudou.` } ];
 function avisoTopo(){
