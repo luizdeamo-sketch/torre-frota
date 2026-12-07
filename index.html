@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="202612020847">
+<meta name="app-build" content="202612071955">
 <title>Torre de Controle - Transpanorama</title>
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -168,6 +168,9 @@ h1,h2,h3{font-family:var(--fh);font-weight:900;letter-spacing:-.005em;color:var(
 .tl-quem{border:0;border-right:1px solid var(--line);text-align:left;font:inherit;color:inherit;cursor:pointer}
 .tl-q{display:grid;min-width:0;flex:1} .tl-q small{font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl-p{font-family:var(--fh);font-size:13px;white-space:nowrap}
+.tl-q small.tl-fat{color:var(--ink-2)} .tl-q small.tl-fat b{font-weight:700}
+#view-faturamento.arrastando{outline:3px dashed var(--gold);outline-offset:6px;border-radius:12px}
+#view-faturamento.arrastando::before{content:'Solte o relatório de faturamento aqui para importar';display:block;text-align:center;font-weight:700;color:var(--gold-ink);padding:10px}
 .tl-trilha{position:relative;z-index:1;margin:7px 0;min-height:30px;cursor:copy}
 .tl-trilha.ficha{min-height:34px;margin:4px 0;cursor:default;background:var(--panel-2);border-radius:8px}
 .tl-bar{position:absolute;top:0;bottom:0;margin:0 1px;border:0;border-radius:7px;color:#fff;display:flex;align-items:center;gap:5px;padding:0 7px;overflow:hidden;white-space:nowrap;font:inherit;font-size:11.5px;font-weight:700;cursor:pointer;box-shadow:0 1px 2px rgba(6,26,58,.18)}
@@ -583,7 +586,7 @@ body.rl-aberto{overflow:hidden}
 <div id="modal-root"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=202612020847"></script>
-<script src="acompanhante.js?v=202612020847"></script>
+<script src="app.js?v=202612071955"></script>
+<script src="acompanhante.js?v=202612071955"></script>
 </body>
 </html>

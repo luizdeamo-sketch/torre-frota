@@ -149,10 +149,12 @@ async function sessao(session){
   // o programador abre nos caminhões dele; a escolha que ele fizer depois fica lembrada ('*' = todos)
   const salvo = lsGet('frt_f_prog:'+S.email, null);
   S.f.prog = salvo===null ? (data.programador||'') : salvo==='*' ? '' : salvo;
+  S.fatF.sit = lsGet('frt_fat_sit:'+S.email, '');
   await carregarBase();
   // quem é novo entra pela Apresentação; depois, pela última tela
   const visto = lsGet('frt_apresentacao:'+S.email, '');
-  irPara(location.hash.replace('#','') || (visto ? lsGet('frt_view', data.papel==='programador' ? 'hoje' : 'painel') : 'apresentacao'));
+  const ha = location.hash.replace('#','');
+  irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='programador' ? 'hoje' : data.papel==='admin' ? 'faturamento' : 'painel') : 'apresentacao'));
   // primeira vez: o passo a passo no lugar da faixa de novidades (quem é novo não precisa saber o que mudou)
   if(!lsGet(tourChave(), '')){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
   // gestor do cliente, já liberado: a primeira vez abre o passo a passo de montar o time
@@ -669,10 +671,13 @@ function renderQuadro(){
   const conta = (k, d) => k==='disp' ? semRes.filter(x=> (stDe(x.placa,d)||{}).disponivel).length : semRes.filter(x=> grupoDe(x.placa,d)===k).length;
   const pctMes = x => { let a = 0, b = 0; dias.forEach(d=>{ if(d>hoje) return; const s = stDe(x.placa,d); if(s){ b++; if(s.disponivel) a++; } }); return b ? a/b : null; };
   const ord = lsGet('frt_qd_ord', 'parado');
+  const lf = new Map(linhasFat().map(l=> [l.x.placa, l]));   // as mesmas contas do Faturamento × meta
+  const corR = r => r==null ? 'var(--ink-3)' : r < .5 ? 'var(--red)' : r < .85 ? 'var(--amber)' : 'var(--green)';
   const pm = new Map(lista0.map(x=> [x.placa, pctMes(x)]));
   const lista = lista0.slice().sort((a,b)=> ord==='placa' ? a.placa.localeCompare(b.placa)
     : ord==='grid' ? String(a.grid).localeCompare(String(b.grid)) || a.placa.localeCompare(b.placa)
     : ord==='prog' ? String(a.programador).localeCompare(String(b.programador)) || a.placa.localeCompare(b.placa)
+    : ord==='ritmo' ? (((lf.get(a.placa)||{}).ritmo??9) - ((lf.get(b.placa)||{}).ritmo??9)) || a.placa.localeCompare(b.placa)
     : ((pm.get(a.placa)??2) - (pm.get(b.placa)??2)) || a.placa.localeCompare(b.placa));
   const d0 = S.qdDia, N0 = semRes.length, disp0 = conta('disp', d0);
   const corP = p => p==null ? 'var(--ink-3)' : p<.6 ? 'var(--red)' : p<.8 ? 'var(--amber)' : 'var(--green)';
@@ -681,7 +686,7 @@ function renderQuadro(){
   const fundo = dias.map(d=>`<i class="${ehFolgaCal(d)?'fds':''} ${d===hoje?'hoje':''} ${d===d0?'sel':''}"></i>`).join('');
   const linhasRes = [{ k:'disp' }].concat(ORDEM_G.map(k=>({ k })));
   v.innerHTML = `<div class="head"><div><span class="eyebrow">Linha do tempo · ${esc(mesNome)}</span><h2>Como cada conjunto passou o mês</h2><p>Cada linha é um conjunto e cada barra, um trecho de dias no mesmo status. Clique na placa para abrir o cadastro, numa barra para ver os dias daquele trecho.</p></div>
-      <div class="acts"><label class="sub" for="q-ord">Ordem</label><select id="q-ord" class="btn" aria-label="Ordem das linhas"><option value="parado" ${ord==='parado'?'selected':''}>Mais parados primeiro</option><option value="placa" ${ord==='placa'?'selected':''}>Placa</option><option value="grid" ${ord==='grid'?'selected':''}>Grid</option><option value="prog" ${ord==='prog'?'selected':''}>Programador</option></select></div></div>
+      <div class="acts"><label class="sub" for="q-ord">Ordem</label><select id="q-ord" class="btn" aria-label="Ordem das linhas"><option value="parado" ${ord==='parado'?'selected':''}>Mais parados primeiro</option><option value="ritmo" ${ord==='ritmo'?'selected':''}>Menor ritmo de faturamento</option><option value="placa" ${ord==='placa'?'selected':''}>Placa</option><option value="grid" ${ord==='grid'?'selected':''}>Grid</option><option value="prog" ${ord==='prog'?'selected':''}>Programador</option></select></div></div>
     ${barraFiltros(false)}
     <section class="card tl-resumo" aria-label="Resumo do dia">
       <div class="tl-rh"><span class="tl-ico frota">${ICO.frota}</span><div><b>${esc(d0===hoje?'Hoje, '+fDia(d0):fDia(d0))}</b><span class="sub">${fN(N0)} conjuntos${F.prog||F.grid||F.op||F.busca?' no filtro':' na frota'} · clique num dia do eixo para ver outro dia</span></div>
@@ -701,8 +706,8 @@ function renderQuadro(){
           ${lista.slice(0, 400).map(x=>{ const p = pm.get(x.placa), g = grupoDe(x.placa, d0);
             return `<div class="tl-row"><button type="button" class="tl-esq tl-quem" data-ficha="${esc(x.placa)}" title="Abrir o cadastro do conjunto">
               <span class="tl-ico mini k-${g}" title="${esc(nomeG(g))} em ${esc(dm(d0))}">${ICO[g]}</span>
-              <span class="tl-q"><span><b class="mono">${esc(x.placa)}</b> <span class="tag">${esc((S.grids[x.grid]||{}).nome||x.grid||'')}</span></span><small>${esc(x.motorista||'sem motorista')}</small></span>
-              <b class="tl-p" style="color:${corP(p)}">${fP(p)}</b></button>
+              <span class="tl-q"><span><b class="mono">${esc(x.placa)}</b> <span class="tag">${esc((S.grids[x.grid]||{}).nome||x.grid||'')}</span></span><small>${esc(x.motorista||'sem motorista')}</small>${(()=>{ const l = lf.get(x.placa); return l && (l.fat || l.esp) ? `<small class="tl-fat" title="Faturado no mês e ritmo contra o esperado (Faturamento × meta)">${fRk(l.fat)} · <b style="color:${corR(l.ritmo)}">${fP(l.ritmo)}</b> do esperado</small>` : ''; })()}</span>
+              <b class="tl-p" style="color:${corP(p)}" title="Dias disponíveis no mês">${fP(p)}</b></button>
               <div class="tl-trilha" data-tr="${esc(x.placa)}">${barrasHTML(x.placa, dias, hoje, n)}</div></div>`; }).join('') || '<div class="empty">Nenhum conjunto com esses filtros.</div>'}
         </div>
       </div>
@@ -1302,10 +1307,15 @@ function renderFaturamento(){
     <p class="sub" style="margin:0">Fonte: ${S.fatImportado?'relatório de faturamento por CT-e importado em '+fDiaHora(S.fatImportado):`aba Faturamento RAW da planilha de ${esc(nomeMes(S.mes))}${S.ultimaLeitura ? ', lida em '+fDiaHora(S.ultimaLeitura) : ''}. A planilha perdeu a data de emissão de parte dos CT-e ("########"): esses contam no mês, não no dia`}. As placas são padronizadas sozinhas (ponto, hífen e espaço saem), sem precisar de aba de correção.${S.fatFora && !liberado()?` ${fR(S.fatFora)} faturados em placa que não está na frota entram no total, mas não em nenhum grid.`:''}</p>`;
   $('#ff-mes', v).addEventListener('change', e=> trocarMes(e.target.value));
   const imp = $('#ff-imp', v); if(imp) imp.addEventListener('click', modalImportarFaturamento);
-  const imp2 = $('#imp-de-novo', v); if(imp2) imp2.addEventListener('click', modalImportarFaturamento);
+  const imp2 = $('#imp-de-novo', v); if(imp2) imp2.addEventListener('click', escolherEImportar);
+  // arrastar o relatório para a tela importa (só o gestor; liga uma vez por elemento)
+  if(ehAdmin() && !v._arrasta){ v._arrasta = true;
+    v.addEventListener('dragover', e=>{ if(e.dataTransfer && [...e.dataTransfer.types].includes('Files')){ e.preventDefault(); v.classList.add('arrastando'); } });
+    v.addEventListener('dragleave', e=>{ if(e.target===v) v.classList.remove('arrastando'); });
+    v.addEventListener('drop', e=>{ e.preventDefault(); v.classList.remove('arrastando'); const f = e.dataTransfer.files[0]; if(f) modalImportarFaturamento(f); }); }
   const td = $('#ff-todas', v); if(td) td.addEventListener('click', ()=>{ S.fatTodas = true; renderFaturamento(); });
   $$('[data-just]', v).forEach(td=> td.addEventListener('click', e=>{ e.stopPropagation(); modalJustificativa(td.dataset.just); }));
-  $$('[data-sit]', v).forEach(b=> b.addEventListener('click', ()=>{ FF.sit = FF.sit===b.dataset.sit ? '' : b.dataset.sit; renderFaturamento(); }));
+  $$('[data-sit]', v).forEach(b=> b.addEventListener('click', ()=>{ FF.sit = FF.sit===b.dataset.sit ? '' : b.dataset.sit; lsSet('frt_fat_sit:'+S.email, FF.sit); renderFaturamento(); }));
   $$('[data-grid]', v).forEach(tr=> tr.addEventListener('click', ()=>{ FF.grid = FF.grid===tr.dataset.grid ? '' : tr.dataset.grid; renderFaturamento(); }));
   $$('[data-x]', v).forEach(b=> b.addEventListener('click', ()=>{ FF[b.dataset.x] = ''; renderFaturamento(); }));
   $$('[data-ficha]', v).forEach(tr=> tr.addEventListener('click', ()=> abrirFicha(tr.dataset.ficha)));
@@ -1351,7 +1361,9 @@ function linhaImportacao(){
   return `<div class="card imp-linha${pre2()}"><span class="tl-ico mini">${ICO.dinheiro}</span><div class="grow"><b>Faturamento de ${esc(nomeMes(S.mes))}</b>${tag2()}<div class="sub">${origem}${a_mais>0?` · <b style="color:var(--amber)">a planilha já tem ${fN(pl.cte)} CT-e (${fN(a_mais)} a mais, ${fRk(pl.valor)})</b>`:''}</div></div>
     <button class="btn ${a_mais>0?'pri':''}" type="button" id="imp-de-novo">${a_mais>0?'Importar de novo':'⤒ Importar relatório'}</button></div>`;
 }
-function modalImportarFaturamento(){
+// cliques 30/11-07/12: Importar → Escolher o arquivo → Importar todo dia; agora o botão já abre a escolha do arquivo
+function escolherEImportar(){ const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.csv'; i.addEventListener('change', ()=>{ if(i.files[0]) modalImportarFaturamento(i.files[0]); }); i.click(); }
+function modalImportarFaturamento(arq){
   if(!ehAdmin()) return; let prontos = [];
   const mesNome = new Date(S.mes+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
   abrirModal(`<div class="modal-h"><div><h3>Importar relatório de faturamento</h3><div class="sub">O mesmo relatório por CT-e que ia colado na aba "Faturamento RAW". Pode ser o Excel ou o CSV, do jeito que sai do sistema.</div></div><button class="x" data-close aria-label="Fechar">✕</button></div>
@@ -1359,8 +1371,8 @@ function modalImportarFaturamento(){
       ${lib2()?`<div class="sub${pre2()}" style="padding:8px 10px;border-radius:8px;background:var(--panel-2)"><b>Qual arquivo:</b> o relatório de faturamento por CT-e que sai do sistema da transportadora, o mesmo que vocês colam na aba "Faturamento RAW". Salve como Excel ou CSV e escolha aqui. Pode vir com a linha de total no fim: ela é ignorada.</div>`:''}
       <div id="fi-prev" class="sub">O relatório substitui todo o faturamento de <b>${esc(mesNome)}</b>. As placas são padronizadas sozinhas.</div></div>
     <div class="modal-f"><button class="btn" data-close type="button">Cancelar</button><button class="btn pri" id="fi-ok" type="button" disabled>Importar</button></div>`, bg=>{
-    $('#fi-arq', bg).addEventListener('change', async e=>{
-      const f = e.target.files[0]; if(!f) return; const prev = $('#fi-prev', bg); prev.textContent = 'Lendo o arquivo…';
+    const processar = async f=>{
+      if(!f) return; const prev = $('#fi-prev', bg); prev.textContent = 'Lendo o arquivo…';
       try{
         if(typeof XLSX === 'undefined') await carregarScript('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
         const wb = XLSX.read(await f.arrayBuffer(), { type:'array', cellDates:true });
@@ -1388,7 +1400,9 @@ function modalImportarFaturamento(){
         prev.innerHTML = `<b>${fN(prontos.length)} CT-e · ${esc(fR(total))}</b> para ${esc(mesNome)}.${fora?` ${fora} linhas com placa fora da frota (entram no total, não no grid).`:''}${ign.length?`<div class="sub" style="margin-top:4px">${ign.length} ${ign.length>1?'linhas ficaram':'linha ficou'} de fora por não ter placa válida${ignVal?` (somam ${esc(fR(ignVal))}${Math.abs(ignVal-total)<1?': é a linha de total do relatório, confere com o que entrou':''})`:''}.</div>`:''}${outro && outro[0]!==S.mes ? ` <span style="color:var(--red)">Atenção: a maioria das emissões é de ${esc(outro[0])}. Confira o mês escolhido.</span>`:''}`;
         $('#fi-ok', bg).disabled = !prontos.length;
       }catch(err){ prev.textContent = 'Não consegui ler o arquivo: '+(err.message||err); }
-    });
+    };
+    $('#fi-arq', bg).addEventListener('change', e=> processar(e.target.files[0]));
+    if(arq && arq instanceof Blob) processar(arq);
     $('#fi-ok', bg).addEventListener('click', async ()=>{
       const b = $('#fi-ok', bg); b.disabled = true; b.textContent = 'Importando…';
       // tudo numa transação no banco: se der erro, o faturamento que estava continua inteiro
