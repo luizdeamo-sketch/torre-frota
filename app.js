@@ -152,13 +152,16 @@ async function sessao(session){
   S.fatF.sit = lsGet('frt_fat_sit:'+S.email, '');
   await carregarBase();
   // quem é novo entra pela Apresentação; depois, pela última tela
-  const visto = lsGet('frt_apresentacao:'+S.email, '');
+  // quem já tem a conta há mais de 2 dias não é novo, mesmo que o navegador não guarde memória (o Marcos caiu na Apresentação
+  // em 09/12 com a regra só no localStorage)
+  const antigo = data.criado_em && (Date.now() - new Date(data.criado_em).getTime()) > 2*864e5;
+  const visto = antigo || lsGet('frt_apresentacao:'+S.email, '');
   const ha = location.hash.replace('#','');
   irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='programador' ? 'hoje' : data.papel==='admin' ? 'faturamento' : 'painel') : 'apresentacao'));
   // primeira vez: o passo a passo no lugar da faixa de novidades (quem é novo não precisa saber o que mudou)
-  if(!lsGet(tourChave(), '')){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
+  if(!lsGet(tourChave(), '') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
   // gestor do cliente, já liberado: a primeira vez abre o passo a passo de montar o time
-  else if(data.papel==='admin' && !ehDono() && liberado() && !lsGet(tourEquipeChave(), '')){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira', 'equipe'), 600); }
+  else if(data.papel==='admin' && !ehDono() && liberado() && !lsGet(tourEquipeChave(), '') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira', 'equipe'), 600); }
   else novidadesIniciar();
   S.entrando = '';
   avisoTopo();
