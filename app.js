@@ -154,14 +154,16 @@ async function sessao(session){
   // quem é novo entra pela Apresentação; depois, pela última tela
   // quem já tem a conta há mais de 2 dias não é novo, mesmo que o navegador não guarde memória (o Marcos caiu na Apresentação
   // em 09/12 com a regra só no localStorage)
-  const antigo = data.criado_em && (Date.now() - new Date(data.criado_em).getTime()) > 2*864e5;
-  const visto = antigo || lsGet('frt_apresentacao:'+S.email, '');
+  // 11/12: o "já viu" fica no banco (frt_membros.vistos), porque os navegadores da Transpanorama não guardam localStorage
+  // (o tour do Matheus abriu 3 vezes); "antigo" = conta de login criada há mais de 2 dias (não o cadastro, que pode ser antigo)
+  const antigo = session.user.created_at && (Date.now() - new Date(session.user.created_at).getTime()) > 2*864e5;
+  const visto = antigo || jaViu('apresentacao');
   const ha = location.hash.replace('#','');
   irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='programador' ? 'hoje' : data.papel==='admin' ? 'faturamento' : 'painel') : 'apresentacao'));
   // primeira vez: o passo a passo no lugar da faixa de novidades (quem é novo não precisa saber o que mudou)
-  if(!lsGet(tourChave(), '') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
+  if(!jaViu('tour') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
   // gestor do cliente, já liberado: a primeira vez abre o passo a passo de montar o time
-  else if(data.papel==='admin' && !ehDono() && liberado() && !lsGet(tourEquipeChave(), '') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira', 'equipe'), 600); }
+  else if(data.papel==='admin' && !ehDono() && liberado() && !jaViu('tour_equipe') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira', 'equipe'), 600); }
   else novidadesIniciar();
   S.entrando = '';
   avisoTopo();
@@ -442,7 +444,7 @@ function opHTML(v){
 
 /* ---------- APRESENTAÇÃO ---------- */
 function renderApresentacao(){
-  lsSet('frt_apresentacao:'+S.email, '1');
+  marcarVisto('apresentacao');
   const v = $('#view-apresentacao'), nv = S.veic.length, ng = Object.keys(S.grids).length;
   v.innerHTML = `<div class="sb">
     <div class="sb-hero"><div class="eti">${esc(NOME)}</div>
@@ -1634,6 +1636,11 @@ async function novidadesIniciar(){
 /* ---------- PASSO A PASSO (primeiro acesso; depois, pelo botão "Passo a passo") ---------- */
 // Cada passo abre a tela certa e acende o pedaço dela de que fala. O texto muda conforme o perfil.
 const tourChave = ()=> 'frt_tour:' + S.email;
+// "já viu" no banco e no navegador (o que existir); marcar grava nos dois
+const LS_VISTO = { apresentacao:()=> 'frt_apresentacao:'+S.email, tour:()=> tourChave(), tour_equipe:()=> 'frt_tour_equipe:'+S.email };
+function jaViu(k){ return !!((S.membro && S.membro.vistos) || {})[k] || !!lsGet(LS_VISTO[k](), ''); }
+function marcarVisto(k){ lsSet(LS_VISTO[k](), new Date().toISOString()); if(!S.membro) return; if(((S.membro.vistos)||{})[k]) return;
+  S.membro.vistos = Object.assign({}, S.membro.vistos, { [k]: new Date().toISOString() }); sb.rpc('frt_marcar_visto', { p_chave:k }).then(()=>{}); }
 const T = { i:0, passos:[], origem:'' };
 function tourPassos(){
   const nome = ((S.membro && S.membro.nome) || '').split(' ')[0];
@@ -1741,7 +1748,7 @@ function tourPosicionar(){
 }
 function tourFechar(silencio){
   const cx = $('#tour-caixa'); if(!cx) return;
-  if(!silencio){ lsSet(T.tipo==='equipe' ? tourEquipeChave() : tourChave(), new Date().toISOString()); window.FR_uso && window.FR_uso('tour', 'fechou', { passo:T.i, de:T.passos.length, tipo:T.tipo||'geral' }); }
+  if(!silencio){ marcarVisto(T.tipo==='equipe' ? 'tour_equipe' : 'tour'); window.FR_uso && window.FR_uso('tour', 'fechou', { passo:T.i, de:T.passos.length, tipo:T.tipo||'geral' }); }
   cx.remove(); const sp = $('#tour-luz'); if(sp) sp.remove(); T.alvo = null; window.FR_tour = false;
   window.removeEventListener('resize', tourPosicionar); window.removeEventListener('scroll', tourPosicionar, true);
   document.removeEventListener('keydown', tourTecla);
