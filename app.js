@@ -180,7 +180,10 @@ async function carregarBase(){
     S.status = {}; (st.data||[]).forEach(s=> S.status[s.codigo] = s);
     S.grids = {}; (gr.data||[]).forEach(g=> S.grids[g.grid] = g);
     S.metas = {}; (me.data||[]).forEach(m=> S.metas[m.competencia.slice(0,7)+'|'+m.grid] = Number(m.meta_veiculo));
-    S.veic = ve; S.progs = (pr.data||[]).map(p=>p.nome);
+    // pedido do Marcos (11/12): cada programador vê só o seu grid (os conjuntos dele); gestor e leitura veem tudo
+    const so = S.membro && S.membro.papel==='programador' && S.membro.programador ? S.membro.programador : '';
+    S.veic = so ? ve.filter(x=> x.programador===so) : ve; S.progs = (pr.data||[]).map(p=>p.nome).filter(n=> !so || n===so);
+    S.soPlacas = so ? new Set(S.veic.map(x=> x.placa)) : null;
     // Conselho/dev (24/11): o mês só existia se tivesse meta no banco, e na virada (01/12) a Hoje travava em 30/11.
     // Agora o mês de hoje e o seguinte (para deixar planejado) sempre aparecem, e a torre abre sempre no mês e no dia de hoje.
     const mh = hojeISO().slice(0,7), prox = somaDias(diaDoMes(mh, diasDoMes(mh)), 1).slice(0,7);
@@ -210,6 +213,7 @@ async function carregarMes(){
   S.fat = {}; S.fatLinhas = fat.length; const placas = new Set(S.veic.map(v=>v.placa)); S.fatFora = 0;
   S.fatDia = {}; S.cacheMes = {};
   S.foraPlacas = {};
+  if(S.soPlacas){ const so = fat.filter(f=> S.soPlacas.has(f.placa)); fat.length = 0; fat.push(...so); }   // programador: só o faturamento do grid dele
   fat.forEach(f=>{ S.fat[f.placa] = (S.fat[f.placa]||0) + Number(f.valor||0); if(!placas.has(f.placa)){ S.fatFora += Number(f.valor||0); S.foraPlacas[f.placa] = (S.foraPlacas[f.placa]||0) + Number(f.valor||0); } if(f.emissao) S.fatDia[f.emissao] = (S.fatDia[f.emissao]||0) + Number(f.valor||0); });
 }
 const reg = (placa, dia) => S.dias.get(placa+'|'+dia);
@@ -758,7 +762,7 @@ async function dadosMes(mes){
     buscarTudo(()=> sb.from('frt_dias').select('placa,dia,status').gte('dia', ini).lte('dia', fim).order('dia').order('placa')),
     buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,valor,emissao').eq('competencia', ini).order('id')) ]);
   const m = new Map(); dias.forEach(d=> m.set(d.placa+'|'+d.dia, d));
-  const f = {}, fd = {}; fat.forEach(x=>{ f[x.placa] = (f[x.placa]||0) + Number(x.valor||0); if(x.emissao) fd[x.emissao] = (fd[x.emissao]||0) + Number(x.valor||0); });
+  const f = {}, fd = {}; fat.filter(x=> !S.soPlacas || S.soPlacas.has(x.placa)).forEach(x=>{ f[x.placa] = (f[x.placa]||0) + Number(x.valor||0); if(x.emissao) fd[x.emissao] = (fd[x.emissao]||0) + Number(x.valor||0); });
   return S.cacheMes[mes] = { mes, dias:m, fat:f, fatDia:fd };
 }
 // o mês resumido até o dia "ate", com a mesma regra das outras telas (disponível, meta proporcional, custo da parada)
