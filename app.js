@@ -142,7 +142,7 @@ async function sessao(session){
   const { data } = await sb.from('frt_membros').select('*').eq('email', S.email).maybeSingle();   // exato: ilike deixava "_" virar curinga
   if(!data || !data.ativo){ S.entrando = ''; await sb.auth.signOut({ scope:'local' }); telaLogin('Este e-mail não tem acesso a esta torre. Fale com o gestor.'); return; }
   S.membro = data; iniciado = true;
-  $('#login').hidden = true; $('#app').hidden = false;
+  $('#login').hidden = true; $('#app').hidden = false; $('#carregando').hidden = false;
   const PAP = { admin:'Gestor', programador:'Programador', leitura:'Leitura' };
   $('#quem').textContent = (data.nome || S.email) + ' · ' + PAP[data.papel];
   $$('[data-admin]').forEach(el=> el.hidden = !ehAdmin());
@@ -159,6 +159,7 @@ async function sessao(session){
   const antigo = session.user.created_at && (Date.now() - new Date(session.user.created_at).getTime()) > 2*864e5;
   const visto = antigo || jaViu('apresentacao');
   const ha = location.hash.replace('#','');
+  $('#carregando').hidden = true;
   irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='leitura' ? 'painel' : 'faturamento') : 'apresentacao'));
   // primeira vez: o passo a passo no lugar da faixa de novidades (quem é novo não precisa saber o que mudou)
   if(!jaViu('tour') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
@@ -279,6 +280,7 @@ const VIEWS =['apresentacao','painel','analise','hoje','quadro','faturamento','s
 const TITULOS = { apresentacao:'Apresentação', painel:'Painel', analise:'Análise', hoje:'Hoje', quadro:'Quadro do mês', faturamento:'Faturamento × meta', sugestoes:'Sugestões', equipe:'Equipe' };
 $$('.nav').forEach(b=> b.addEventListener('click', ()=> irPara(b.dataset.view)));
 function irPara(v){
+  const cg = $('#carregando'); if(cg) cg.hidden = true;
   if(!VIEWS.includes(v) || (v==='equipe' && !ehAdmin())) v = 'hoje';
   S.view = v; history.replaceState(null, '', '#'+v); if(v!=='apresentacao') lsSet('frt_view', v);
   $$('.nav').forEach(b=> b.classList.toggle('on', b.dataset.view===v));

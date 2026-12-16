@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="202612161049">
+<meta name="app-build" content="202612161613">
 <title>Torre de Controle - Transpanorama</title>
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -525,6 +525,12 @@ body.rl-aberto{overflow:hidden}
 .mudou-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .mudou-g>div{display:grid;gap:2px} .mudou-g small{color:var(--ink-3);font-size:12px} .mudou-g b{font-size:20px}
 .mudou-l{display:flex;gap:6px;flex-wrap:wrap;align-items:center} .mudou-l .tag{cursor:pointer}
+
+/* carregando (16/12): a área da tela ficava em branco por alguns segundos enquanto os dados chegavam */
+.carregando{display:flex;gap:14px;align-items:center;padding:18px 20px;margin:16px 0}
+.carregando[hidden]{display:none}
+.carr-gira{width:26px;height:26px;border-radius:50%;border:3px solid var(--line-2);border-top-color:var(--gold);animation:carr-gira .9s linear infinite;flex:none}
+@keyframes carr-gira{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -578,6 +584,7 @@ body.rl-aberto{overflow:hidden}
     </header>
     <main class="content">
       <div id="aviso-topo" hidden></div>
+      <div id="carregando" class="card carregando" hidden role="status"><span class="carr-gira" aria-hidden="true"></span><div><b>Carregando a Torre…</b><div class="sub">Buscando os conjuntos, o status dos dias e o faturamento do mês. Leva alguns segundos.</div></div></div>
       <section class="view" id="view-apresentacao"></section>
       <section class="view" id="view-painel"></section>
       <section class="view" id="view-analise"></section>
@@ -593,7 +600,7 @@ body.rl-aberto{overflow:hidden}
 <div id="modal-root"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=202612161049"></script>
-<script src="acompanhante.js?v=202612161049"></script>
+<script src="app.js?v=202612161613"></script>
+<script src="acompanhante.js?v=202612161613"></script>
 </body>
 </html>
