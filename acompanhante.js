@@ -55,7 +55,8 @@ async function flush(){
 setInterval(flush, 15000);
 let rotaCur = null, tsTela = Date.now(); const trilha = [];
 function checarTela(){
-  if(!email()) return; const r = rota(); if(r===rotaCur) return; const ant = rotaCur;
+  if(!email()) return; if(!document.getElementById('app').hidden && !FR.view()) return;   // ainda carregando: sem tela
+  const r = rota(); if(r===rotaCur) return; const ant = rotaCur;
   uso('tela', nomeTela(), { anterior:ant, ms_na_anterior: ant ? Date.now()-tsTela : null }); rotaCur = r; tsTela = Date.now();
   trilha.push({ r, t:Date.now() }); if(trilha.length > 3) trilha.shift();
   if(trilha.length===3 && trilha[0].r===trilha[2].r && trilha[1].r!==trilha[0].r && trilha[2].t-trilha[0].t < 30000 && r!=='/login'){

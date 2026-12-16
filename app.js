@@ -28,7 +28,7 @@ const GRUPO_DE = { 'Rodando':'rodando', 'Disponível parado':'parado', 'Manuten�
 const SIGLA = { 'D|CARREGAMENTO':'CAR', 'D|DESCA|TRSIT':'VIA', 'D|DESCARGA':'DES', 'D|ORIGE|TRSIT':'VOL', 'D|SCOTA':'COT', 'D|36H':'36H', 'I|MNT|CORR':'MC', 'I|MNT|PREV':'MP',
   'I|AFERICOES':'AF', 'I|TECNOLOGIA':'TEC', 'I|FOLGA':'FOL', 'I|FERIAS':'FÉR', 'I|SEM MOTORISTA':'S/M', 'I|SSMA':'SS', 'I|SSMA|TREIN':'TR' };
 const FERIADOS = ['01-01','04-21','05-01','09-07','10-12','11-02','11-15','11-20','12-25'];
-const S = { email:'', membro:null, view:'apresentacao', mes:'', dia:'', veic:[], status:{}, grids:{}, metas:{}, dias:new Map(), fat:{}, fatFora:0, fatLinhas:0, just:{}, foraPlacas:{}, fatDia:{},   // vazios de saída: o Faturamento pode abrir antes de o mês terminar de carregar (erro do Marcos, 30/11 15:34)
+const S = { email:'', membro:null, view:'', mes:'', dia:'', veic:[], status:{}, grids:{}, metas:{}, dias:new Map(), fat:{}, fatFora:0, fatLinhas:0, just:{}, foraPlacas:{}, fatDia:{},   // vazios de saída: o Faturamento pode abrir antes de o mês terminar de carregar (erro do Marcos, 30/11 15:34)
   progs:[], f:{ busca:'', prog:'', grid:'', op:'', chip:'', res:null }, fatF:{ sit:'', grid:'' }, sugestoes:[], novidades:[] };
 
 /* ---------- utilidades ---------- */
@@ -106,7 +106,7 @@ function telaLogin(msg){
   const m = $('#lg-msg'); m.hidden = !msg; m.textContent = msg || ''; m.className = 'msg';
 }
 $('#lg-btn').addEventListener('click', entrar);
-$('#lg-senha').addEventListener('keydown', e=>{ if(e.key==='Enter') entrar(); });
+// Enter na senha envia o formulário (o botão Entrar é submit): sem keydown, senão entrava duas vezes
 async function entrar(){
   const email = $('#lg-email').value.trim(), senha = $('#lg-senha').value, m = $('#lg-msg'), b = $('#lg-btn');
   b.disabled = true;
@@ -159,7 +159,7 @@ async function sessao(session){
   const antigo = session.user.created_at && (Date.now() - new Date(session.user.created_at).getTime()) > 2*864e5;
   const visto = antigo || jaViu('apresentacao');
   const ha = location.hash.replace('#','');
-  irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='programador' ? 'hoje' : data.papel==='admin' ? 'faturamento' : 'painel') : 'apresentacao'));
+  irPara(ha && !(visto && ha==='apresentacao') ? ha : (visto ? lsGet('frt_view', data.papel==='leitura' ? 'painel' : 'faturamento') : 'apresentacao'));
   // primeira vez: o passo a passo no lugar da faixa de novidades (quem é novo não precisa saber o que mudou)
   if(!jaViu('tour') && !antigo){ novidadesCarregar().then(novMarcarVisto); setTimeout(()=> tourAbrir('primeira'), 600); }
   // gestor do cliente, já liberado: a primeira vez abre o passo a passo de montar o time
@@ -206,6 +206,7 @@ async function carregarMes(){
   S.fatImportado = fat.reduce((a,f)=> f.importado_em && (!a || f.importado_em > a) ? f.importado_em : a, null);
   S.fatImportadoPor = (fat.find(f=> f.importado_em===S.fatImportado) || {}).importado_por || '';
   S.ultimaLeitura = (await sb.rpc('frt_ultima_leitura')).data || null;
+  S.fatImps = (await sb.from('frt_fat_importacoes').select('em,por,cte,total,ult_emissao,por_placa').eq('competencia', ini).order('em', { ascending:false }).limit(2)).data || [];
   // o que a planilha do mês trazia na última leitura (só o gestor lê o registro): para avisar quando ela tem CT-e a mais
   S.planilha = null;
   if(ehAdmin()){ const { data } = await sb.from('frt_sync_log').select('em,resumo').eq('mes', S.mes).eq('ok', true).order('em', { ascending:false, nullsFirst:false }).limit(1);
@@ -399,7 +400,10 @@ function modalStatus(placa, dia, aoSalvar){
 
 /* ---------- ficha do conjunto ---------- */
 function abrirFicha(placa){
-  const v = S.veic.find(x=>x.placa===placa); if(!v) return;
+  const v = S.veic.find(x=>x.placa===placa);
+  if(!v){ abrirModal(`<div class="modal-h"><div><h3 class="mono">${esc(placa)}</h3><div class="sub">Placa fora da lista de conjuntos${S.soPlacas?' do seu grid':''}</div></div><button class="x" data-close aria-label="Fechar">✕</button></div>
+    <div class="modal-b"><div class="kv"><div><small>Faturado no mês</small><b class="mono">${fR((S.foraPlacas||{})[placa] || S.fat[placa] || 0)}</b></div></div><p class="sub">Ela aparece no faturamento, mas não está no cadastro de conjuntos da planilha. Se for um conjunto novo ou uma placa trocada, ajuste na planilha que a Torre passa a mostrar.</p></div>
+    <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button></div>`); return; }
   const n = diasDoMes(S.mes), ate = refDia();
   let disp = 0, ind = 0, vaz = 0; const motivos = {};
   for(let d=1; d<=n; d++){ const s = diaDoMes(S.mes,d); if(s > hojeISO()) break; const st = stDe(placa, s); if(!st){ vaz++; continue; } if(st.disponivel) disp++; else { ind++; motivos[st.nome] = (motivos[st.nome]||0)+1; } }
@@ -1165,7 +1169,7 @@ function renderPainel(){
   const pts = porDia.map((r,i)=>{ const p = pctDe(r); return p==null ? null : [ (i+.5)/n*100, 100 - p*100 ]; });
   const caminho = pts.reduce((s,p,i)=> p ? s + (s && pts[i-1] ? ' L' : (s?' M':'M')) + p[0].toFixed(2)+' '+p[1].toFixed(2) : s, '');
   v.innerHTML = `<div class="head"><div><span class="eyebrow">Painel · ${esc(mesNome)}</span><h2>A frota e o faturamento num olhar</h2><p>Os mesmos números do Quadro e do Faturamento × meta, em gráfico. Clique em qualquer barra para ver quem é.</p></div>
-      <div class="acts"><button class="btn pri" type="button" id="pn-rel" title="Slides do mês contra o anterior, prontos para projetar ou salvar em PDF e levar à diretoria">📊 Apresentação do mês (PDF)</button><select id="pn-grid" class="btn" aria-label="Grid"><option value="">Todos os grids</option>${Object.keys(S.grids).map(k=>`<option value="${esc(k)}" ${k===g?'selected':''}>${esc(S.grids[k].nome)}</option>`).join('')}</select>
+      <div class="acts"><button class="btn" type="button" id="pn-an" title="O mês contra o anterior, nos mesmos dias">↔ Comparar com o mês anterior</button><button class="btn pri" type="button" id="pn-rel" title="Slides do mês contra o anterior, prontos para projetar ou salvar em PDF e levar à diretoria">📊 Apresentação do mês (PDF)</button><select id="pn-grid" class="btn" aria-label="Grid"><option value="">Todos os grids</option>${Object.keys(S.grids).map(k=>`<option value="${esc(k)}" ${k===g?'selected':''}>${esc(S.grids[k].nome)}</option>`).join('')}</select>
         <select id="pn-mes" class="btn" aria-label="Mês">${(S.meses||[S.mes]).map(m=>`<option value="${m}" ${m===S.mes?'selected':''}>${new Date(m+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</option>`).join('')}</select></div></div>
     <div class="kpis pn-kpis">
       <button type="button" class="card kpi pn-k" data-pn="hoje"><small>Disponíveis ${hj && hj.d===hoje ? 'hoje' : hj ? 'em '+esc(fDia(hj.d)) : ''}</small><b>${hj ? fN(hj.disp) : '–'}</b><div class="sub">de ${fN(hj ? hj.lanc : N)} lançados · ${fP(hj && hj.lanc ? hj.disp/hj.lanc : null)}${aberto ? ` · ${aberto.d===hoje?'hoje':esc(fDia(aberto.d))}: ${aberto.lanc} de ${N} lançados` : hj && hj.c.vazio ? ` · ${hj.c.vazio} sem lançamento` : ''}</div></button>
@@ -1222,6 +1226,7 @@ function renderPainel(){
   $('#pn-grid', v).addEventListener('change', e=>{ S.pnGrid = e.target.value; renderPainel(); });
   $('#pn-mes', v).addEventListener('change', e=> trocarMes(e.target.value));
   $('#pn-rel', v).addEventListener('click', relatorioMes);
+  const pa = $('#pn-an', v); if(pa) pa.addEventListener('click', ()=> irPara('analise'));
   // do gráfico ao caso: o pedaço clicado vira o filtro da tela de trabalho
   $$('[data-res]', v).forEach(b=> b.addEventListener('click', ()=>{ const [k,d] = b.dataset.res.split('|'); S.f.res = { g:k, dia:d }; S.f.grid = g; S.f.prog = ''; S.f.chip = ''; irPara('quadro'); }));
   $$('[data-grid]', v).forEach(b=> b.addEventListener('click', ()=>{ S.fatF.grid = b.dataset.grid; S.fatF.sit = ''; irPara('faturamento'); }));
@@ -1288,6 +1293,7 @@ function renderFaturamento(){
       <div class="acts"><select id="ff-mes" class="btn" aria-label="Mês">${(S.meses||[S.mes]).map(m=>`<option value="${m}" ${m===S.mes?'selected':''}>${new Date(m+'-15T12:00').toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</option>`).join('')}</select>
         ${ehAdmin() && !lib2()?'<button class="btn pri" type="button" id="ff-imp" title="O relatório de faturamento por CT-e, do jeito que sai do sistema (Excel ou CSV)">⤒ Importar relatório de faturamento</button>':''}</div></div>
     ${linhaImportacao()}
+    ${blocoMudou()}
     <div class="kpis">
       <div class="card kpi"><small>Meta do mês${novos.length?' (proporcional)':''}</small><b>${fRk(metaMes)}</b><div class="sub">${novos.length?`meta cheia ${fRk(metaCheia)} · ${novos.length} conjuntos entraram no mês`:`${fN(S.veic.length)} veículos em ${Object.keys(S.grids).length} grids`}</div></div>
       <div class="card kpi"><small>Esperado até o dia ${ate}</small><b>${fRk(tot.esp)}</b><div class="sub">${fP(metaMes?tot.esp/metaMes:0)} da meta do mês</div></div>
@@ -1362,6 +1368,37 @@ function numBR(x){ if(typeof x==='number') return x; const s = String(x==null?''
 function dataBR(x){ if(x instanceof Date && !isNaN(x)) return iso(x); const m = String(x||'').match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if(m){ const y = m[3].length===2 ? '20'+m[3] : m[3]; return y+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'); } const m2 = String(x||'').match(/^(\d{4})-(\d{2})-(\d{2})/); return m2 ? m2[0] : null; }
 function carregarScript(src){ return new Promise((ok,erro)=>{ const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = erro; document.head.appendChild(s); }); }
 // de onde veio o faturamento e se a planilha já tem mais CT-e (o Marcos abriu e cancelou o importar 6 vezes antes de acertar)
+// 16/12: o Faturamento concentra 73% do tempo de uso. Depois de cada importação, o topo conta o que mudou desde a anterior:
+// CT-e e R$ a mais, o ritmo do mês antes e agora, e as placas que entraram ou saíram do vermelho (menos da metade do esperado)
+function esperadoAte(ate){
+  const n = diasDoMes(S.mes), m = {};
+  S.veic.forEach(x=>{ const base = metaDe(S.mes, x.grid); let ini = 0;
+    for(let d=1; d<=n; d++){ const r = reg(x.placa, diaDoMes(S.mes,d)); if(r && r.status){ ini = d; break; } }
+    m[x.placa] = base * Math.max(0, ate - (ini||1) + 1) / n; });
+  return m;
+}
+function blocoMudou(){
+  const [A, B] = S.fatImps || []; if(!A || !B || S.mes !== hojeISO().slice(0,7)) return '';
+  const minhas = new Set(S.veic.map(x=> x.placa)), soma = (o, k) => Object.entries(o||{}).filter(([p])=> minhas.has(p)).reduce((t,[,y])=> t + (y[k]||0), 0);
+  const dAte = f => f.ult_emissao ? +f.ult_emissao.slice(8) : Math.max(1, +f.em.slice(8,10) - 1);
+  const eA = esperadoAte(dAte(A)), eB = esperadoAte(dAte(B));
+  const tot = o => Object.values(o).reduce((t,v)=> t+v, 0);
+  const vA = soma(A.por_placa,'v'), vB = soma(B.por_placa,'v'), nA = soma(A.por_placa,'n'), nB = soma(B.por_placa,'n');
+  const rA = tot(eA) ? vA/tot(eA) : null, rB = tot(eB) ? vB/tot(eB) : null;
+  const crit = (f, e) => new Set(S.veic.filter(x=> e[x.placa] > 0 && ((f.por_placa||{})[x.placa]||{v:0}).v / e[x.placa] < .5).map(x=> x.placa));
+  const cA = crit(A, eA), cB = crit(B, eB), sairam = [...cB].filter(p=> !cA.has(p)), entraram = [...cA].filter(p=> !cB.has(p));
+  const lista = l => l.slice(0, 6).map(p=> `<button type="button" class="tag mono" data-ficha="${esc(p)}">${esc(p)}</button>`).join(' ') + (l.length > 6 ? ` <span class="sub">+${l.length-6}</span>` : '');
+  const dr = rA!=null && rB!=null ? rA - rB : null;
+  return `<div class="card mudou"><div class="mudou-h"><b>📈 O que mudou desde a importação de ${esc(fDiaHora(B.em))}</b><span class="sub">${S.soPlacas?'no seu grid':'na frota'} · faturamento até ${esc(dm(diaDoMes(S.mes, dAte(A))))}</span></div>
+    <div class="mudou-g">
+      <div><small>CT-e novos</small><b>+${fN(Math.max(0, nA - nB))}</b><span class="sub">${fN(nA)} no mês</span></div>
+      <div><small>Faturado a mais</small><b>+${fRk(Math.max(0, vA - vB))}</b><span class="sub">${fRk(vA)} no mês</span></div>
+      <div><small>Ritmo do mês</small><b>${fP(rA)}</b><span class="sub">${dr==null?'':`era ${fP(rB)} <b style="color:${dr>=0?'var(--green)':'var(--red)'}">${dr>=0?'▲':'▼'} ${Math.abs(Math.round(dr*100))} p.p.</b>`}</span></div>
+    </div>
+    ${sairam.length?`<div class="mudou-l"><span class="sub">✅ Saíram do vermelho (${sairam.length}):</span> ${lista(sairam)}</div>`:''}
+    ${entraram.length?`<div class="mudou-l"><span class="sub">⚠️ Entraram no vermelho (${entraram.length}):</span> ${lista(entraram)}</div>`:''}
+    ${!sairam.length && !entraram.length ? '<div class="sub">Nenhuma placa entrou ou saiu do vermelho (menos da metade do esperado).</div>' : ''}</div>`;
+}
 function linhaImportacao(){
   if(!ehAdmin() || !lib2()) return '';
   const pl = S.planilha, a_mais = pl && S.fatImportado ? pl.cte - S.fatLinhas : 0;
@@ -1419,7 +1456,14 @@ function modalImportarFaturamento(arq){
       const { data:r, error } = await sb.rpc('frt_importar_faturamento', { p_competencia: diaDoMes(S.mes,1), p_linhas: linhasEnv });
       if(error){ toast('Não importou (o faturamento anterior continua): '+error.message); b.disabled = false; b.textContent = 'Importar'; return; }
       toast(fN(r.gravados)+' CT-e importados · '+fR(r.total)+(r.repetidos ? ' · '+r.repetidos+' linhas repetidas ignoradas' : '')+(r.de_outro_mes ? ' · '+r.de_outro_mes+' já eram de outro mês' : ''));
-      fecharModal(); await carregarMes(); render();
+      fecharModal(); await carregarMes();
+      // foto desta importação (para o "o que mudou" da próxima)
+      try{ const pp = {}; prontos.forEach(x=>{ const o = pp[x.placa] || (pp[x.placa] = { v:0, n:0 }); o.v += x.valor; o.n++; });
+        const ult = prontos.map(x=> x.emissao).filter(Boolean).sort().pop() || null;
+        await sb.from('frt_fat_importacoes').insert({ competencia:diaDoMes(S.mes,1), por:S.email, cte:r.gravados, total:r.total, ult_emissao:ult, por_placa:pp });
+        S.fatImps = (await sb.from('frt_fat_importacoes').select('em,por,cte,total,ult_emissao,por_placa').eq('competencia', diaDoMes(S.mes,1)).order('em', { ascending:false }).limit(2)).data || [];
+      }catch(e){}
+      render();
     });
   });
 }
@@ -1664,7 +1708,6 @@ function tourPassos(){
     { v:'apresentacao', alvo:()=> $('.side'), t:'O menu', x:'Cada tela responde a uma pergunta. <b>Apresentação</b> explica o que é a torre e o que a planilha escondia. No celular, o menu fica no topo: arraste para o lado.' },
     { v:'painel', alvo:()=> $('#view-painel .pn-kpis'), t:'Painel: o Dashboard em gráficos', x:'Os números do mês num olhar: disponíveis, disponibilidade média, ritmo do faturamento, quanto falta para a meta e as placas críticas. <b>Clique num número</b> para abrir a tela com os detalhes.' },
     { v:'painel', alvo:()=> $('#view-painel .pn-grade'), t:'Os gráficos levam ao caso', x:'Disponibilidade dia a dia, como a frota passou cada dia, faturamento por grid e as placas onde mais falta. <b>Clique numa barra, num ponto ou numa placa</b> e o sistema mostra quem está por trás do número.' },
-    { v:'analise', alvo:()=> $('#view-analise .kpis'), t:'Análise: o mês contra o anterior', x:'Os mesmos primeiros dias dos dois meses, lado a lado: disponibilidade, conjuntos parados, custo da parada e faturamento. Embaixo, <b>os que mais param</b> nos dois meses e <b>os que rodam mas faturam pouco</b>.' },
     { v:'hoje', alvo:()=> $('#view-hoje .tl-cards'), t:'Hoje: a frota em um minuto', x:'Quantos conjuntos estão rodando, parados, em manutenção, sem motorista ou sem lançamento. <b>Clique num número</b> para a lista mostrar só aqueles. A data no alto troca o dia.' },
     { v:'hoje', alvo:()=> $('#view-hoje .cj'), t:'Um conjunto por linha', x:'Placa, grid, motorista, como estava ontem e o status de hoje. Quem está sem lançamento e quem está parado há mais tempo aparece primeiro.' + (pap==='leitura' ? ' Quem lança o status é o programador.' : ' Clique no status para mudar; <b>Igual a ontem</b> repete o dia anterior.') },
     { v:'quadro', alvo:()=> $('#view-quadro .tl-resumo'), t:'Quadro do mês: o resumo do dia', x:'Quantos conjuntos estão disponíveis, rodando, em manutenção, sem motorista ou em SSMA no dia. <b>Clique num cartão</b> para a lista mostrar só aqueles, ou num dia do eixo para ver outro dia.' },
