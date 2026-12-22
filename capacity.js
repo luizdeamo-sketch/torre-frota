@@ -1,5 +1,5 @@
 /* Capacity360 by Capacity Case dentro da Torre Frota (pedido do Luiz, 22/12/2026).
-   Tela "Tracking da frota": uma linha por conjunto, 30 dias corridos (atravessa o mês), alertas de parada, e o botão
+   Tela "Tracking da frota": uma linha por conjunto, abre sempre no mês corrente, alertas de parada, e o botão
    Dimensionamento (motoristas por conjunto, pelo Método Capacity). Código novo: não reaproveita arquivo do Smart Escala.
    Só o Luiz vê (FR_int.ehDono) até ele liberar. Só lê o banco; mudar o status de um dia usa o editor da Torre (modalStatus). */
 (function(){
@@ -29,23 +29,26 @@ if(typeof module!=='undefined' && module.exports){ module.exports = { dimensiona
 const FI = window.FR_int; if(!FI) return;
 const { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, modalStatus, podeEscrever } = FI;
 const SEM1 = ['D','S','T','Q','Q','S','S'], N = 30, INICIO = '2026-10-01', ATRAS = 30;   // ATRAS: dias a mais para contar há quanto tempo está parado
-const C = { fim:'', n:N, op:'', cte:new Map(), em:0, dias:new Map(), mot:null, modo:'tracking', al:'falta', cob:'', st:'', dia:'', grid:'', busca:'', limite:3, cen:'rodizio', pedido:0, erro:'' };
+const C = { fim:'', n:N, mes:'', segue:'mes', centra:true, op:'', cte:new Map(), em:0, dias:new Map(), mot:null, modo:'tracking', al:'falta', cob:'', st:'', dia:'', grid:'', busca:'', limite:3, cen:'rodizio', pedido:0, erro:'' };
 const uso = (a, d) => window.FR_uso && window.FR_uso('capacity', a, d||{});
 
 /* ---------- dados ---------- */
-async function carregar(fim, nd){
-  const n = ++C.pedido, ini = [somaDias(fim, -(nd+ATRAS-1)), INICIO].sort()[1], blocos = [];
+// segue = o que a tela acompanha sozinha na virada do dia: 'mes' (o mês corrente inteiro), 'hoje' (período que termina hoje) ou '' (datas fixas)
+const doMes = m => [m+'-'+String(diasDoMes(m)).padStart(2,'0'), diasDoMes(m), m], mesMais = (m,k)=>{ const [a,b] = m.split('-').map(Number), t = a*12+b-1+k; return Math.floor(t/12)+'-'+String(t%12+1).padStart(2,'0'); }, mesHoje = ()=> hojeISO().slice(0,7);
+const alvo = ()=> C.segue==='mes' ? doMes(mesHoje()) : C.segue==='hoje' ? [hojeISO(), C.n, ''] : [C.fim, C.n, C.mes];
+async function carregar(fim, nd, mes=''){
+  const n = ++C.pedido, ini = [somaDias(fim, -(nd+ATRAS-1)), INICIO].sort()[1], blocos = [], d30 = somaDias(hojeISO(),-29), atual = mes===mesHoje(), cte0 = [somaDias(fim,-(nd-1)), atual ? d30 : fim].sort()[0];   // no mês corrente, o Dimensionamento usa os últimos 30 dias
   // blocos de 4 dias em paralelo: cada um cabe numa página de 1.000 linhas
   for(let a=ini; a<=fim; a=somaDias(a,4)) blocos.push([a, [somaDias(a,3), fim].sort()[0]]);
   const [dias, cte] = await Promise.all([
     Promise.all(blocos.map(([a,b])=> buscarTudo(()=> sb.from('frt_dias').select('placa,dia,status,obs,atualizado_em,atualizado_por').gte('dia',a).lte('dia',b).order('dia').order('placa')))),
-    buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,motorista,cliente,coleta,entrega,valor,emissao').gte('emissao', somaDias(fim,-(nd-1))).lte('emissao', fim).order('id')) ]);
+    buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,motorista,cliente,coleta,entrega,valor,emissao').gte('emissao', cte0).lte('emissao', fim).order('id')) ]);
   if(n!==C.pedido) return false;                                    // chegou atrasado: outro período já foi pedido
   C.dias = new Map(); dias.flat().forEach(r=> C.dias.set(r.placa+'|'+r.dia, r));
-  C.ini0 = ini; C.fim = fim; C.n = nd; C.em = Date.now(); C.vivo = fim===hojeISO();   // vivo = período que termina hoje: acompanha a virada do dia
+  C.ini0 = ini; C.fim = fim; C.n = nd; C.mes = mes; C.em = Date.now();
   C.cte = new Map(); cte.sort((a,b)=> a.emissao<b.emissao?-1:a.emissao>b.emissao?1:a.id-b.id).forEach(f=>{ if(!C.cte.has(f.placa)) C.cte.set(f.placa,[]); C.cte.get(f.placa).push(f); });
   const por = {}, frota = new Set(S.veic.map(x=>x.placa));
-  cte.forEach(f=>{ const m = sem(f.motorista).trim(); if(m && frota.has(f.placa)) (por[m] = por[m] || new Set()).add(f.placa); });
+  cte.forEach(f=>{ if(atual && f.emissao<d30) return; const m = sem(f.motorista).trim(); if(m && frota.has(f.placa)) (por[m] = por[m] || new Set()).add(f.placa); });
   const l = Object.values(por); C.mot = l.length ? { n:l.length, varios:l.filter(s=> s.size>1).length } : null;
   return true;
 }
@@ -74,10 +77,11 @@ function alertas(veic, d0){
 async function render(){
   const v = $('#view-capacity'); if(!v || !FI.ehDono()) return;
   if(!S.veic.length){ v.innerHTML = '<div class="card empty">Sem conjuntos para mostrar.</div>'; return; }
-  const fim = C.fim && !C.vivo ? C.fim : hojeISO(), local = !!V && (C.modo==='hora' || C.modo==='montar');       // o exemplo não depende da rede
+  const [fim, nd, mes] = alvo(), local = !!V && (C.modo==='hora' || C.modo==='montar');       // o exemplo não depende da rede
   if(!V && (C.modo==='hora' || C.modo==='montar')) C.modo = 'tracking';
-  if(!local && (C.fim!==fim || Date.now()-C.em > 110000)){ if(!C.fim) v.innerHTML = '<div class="card carregando" role="status"><span class="carr-gira" aria-hidden="true"></span><div><b>Carregando o Tracking…</b><div class="sub">Buscando os dias de cada conjunto.</div></div></div>'; if(!await ir(fim)) return; }
+  if(!local && (C.fim!==fim || C.n!==nd || Date.now()-C.em > 110000)){ if(!C.fim) v.innerHTML = '<div class="card carregando" role="status"><span class="carr-gira" aria-hidden="true"></span><div><b>Carregando o Tracking…</b><div class="sub">Buscando os dias de cada conjunto.</div></div></div>'; if(!await ir(fim, nd, mes)) return; }
   if(S.view!=='capacity') return;
+  $$('.nav[data-view="capacity"]').forEach(b=> b.classList.toggle('on', (b.dataset.modo==='param') === (C.modo==='param')));
   document.body.classList.toggle('cp-trk', C.modo!=='dim' && C.modo!=='param');
   $('#top-titulo').innerHTML = 'Capacity360 › ' + (C.modo==='dim' ? 'Dimensionamento' : C.modo==='param' ? 'Parâmetros' : C.modo==='montar' ? 'Viagens' : 'Tracking da frota') + '<span class="cp-rel">'+relTopo()+'</span>';
   if(C.modo==='dim') telaDim(v); else if(C.modo==='param') telaPar(v); else if(local) telaLocal(v); else telaTracking(v);
@@ -89,28 +93,38 @@ function telaLocal(v){
   catch(e){ v.innerHTML = `<div class="cp-barra">${botoesEscala()}</div><div class="card empty">Não consegui desenhar o exemplo.<br><br><button class="btn pri" type="button" data-rec>Recomeçar exemplo</button></div>`; ligaTroca(v); ligaRec(v); uso('erro_js', String(e.message||'').slice(0,160)); }
 }
 // troca o período; se a leitura falhar, avisa e mantém o que estava na tela
-async function ir(fim, n=C.n){
-  try{ return await carregar(fim, n); }
+async function ir(fim, n=C.n, mes=''){
+  try{ return await carregar(fim, n, mes); }
   catch(e){ const v = $('#view-capacity'); if(C.fim) window.showToast('Não consegui buscar os dados. Tente de novo.');
     else { v.innerHTML = '<div class="card empty">Não consegui buscar os dados.<br><br><button class="btn pri" type="button" id="cp-denovo">Tentar de novo</button></div>'; $('#cp-denovo', v).addEventListener('click', render); }
     return false; }
 }
-const gridNome = g => (S.grids[g]||{}).nome || g || 'Sem grid';
+const gridNome = g => (S.grids[g]||{}).nome || g || 'Sem equipe';
+const progDe = g => [...new Set(S.veic.filter(x=> x.grid===g).map(x=> x.programador).filter(Boolean))].sort().join(', ');
 const gridsDe = l => { const u = [...new Set(l.map(x=>x.grid))]; return Object.keys(S.grids).filter(g=> u.includes(g)).concat(u.filter(g=> !S.grids[g])); };
 
 // uma cor por família, em tom suave: rodando é só um fio claro (é o normal) e a cor fica para o que está parado.
-const COR = { 'I|SEM MOTORISTA':'#a8568f' };
-const COR_GR = { rodando:'#9dbbd8', parado:'#3f8f97', manut:'#b67a45', motorista:'#7d6bb5', ssma:'#6f7f90', vazio:'#cfd5dc' };
+// as cores e a força delas são escolha de quem usa (Parâmetros) e ficam neste navegador
+const COR_PAD = { rodando:'#6fa3d3', parado:'#1f8a95', manut:'#cf7a2b', motorista:'#7450c0', semMot:'#b83b86', ssma:'#5d7188', vazio:'#cfd5dc' };
+const COR_NOME = [['motorista','Folga e férias'],['semMot','Sem motorista'],['parado','Parado sem cota'],['manut','Manutenção'],['ssma','SSMA'],['rodando','Rodando']];
+const FORCA = { suave:['Suave',20,38], media:['Média',50,78], forte:['Forte',82,100] };   // % da cor na barra comum e na barra em alerta
+const COR_GR = Object.assign({}, COR_PAD);
 const CURTO = { 'I|MNT|CORR':'Corretiva', 'I|MNT|PREV':'Preventiva', 'I|AFERICOES':'Aferição', 'I|TECNOLOGIA':'Tecnologia', 'I|FOLGA':'Folga', 'I|FERIAS':'Férias', 'I|SEM MOTORISTA':'Sem motorista', 'I|SSMA':'SSMA', 'I|SSMA|TREIN':'Treino', 'D|SCOTA':'Sem cota', 'D|36H':'36h' };
-const ORD = { parado:'Mais dias parados', placa:'Placa', motorista:'Motorista', grid:'Grid' };
+const ORD = { parado:'Mais dias parados', placa:'Placa', motorista:'Motorista', grid:'Equipe' };
 
 const ORDT = { valor:'Maior valor parado', dias:'Mais dias parados', az:'Placa A–Z' };
 // o que a pessoa ajustou na tela (zoom, divisor, ordens) fica lembrado neste navegador
 const ZOOM = [0.5, 0.75, 1, 1.5, 2], UI = (()=>{ try{ return JSON.parse(lsGet('frt_cp_ui','')) || {}; }catch(e){ return {}; } })();
 const guarda = (k,x)=>{ UI[k] = x; lsSet('frt_cp_ui', JSON.stringify(UI)); };
+function leCores(){ const u = UI.cores || {}; Object.keys(COR_PAD).forEach(k=> COR_GR[k] = /^#[0-9a-f]{6}$/i.test(u[k]) ? u[k] : COR_PAD[k]); } leCores();
+const forca = ()=> FORCA[UI.forca] || FORCA.media;
+// letra escura ou branca, a que se lê melhor sobre a cor da barra
+const lumC = c => { const f = c.map(x=>{ x /= 255; return x<=.03928 ? x/12.92 : Math.pow((x+.055)/1.055, 2.4); }); return .2126*f[0]+.7152*f[1]+.0722*f[2]; };
+function letra(cor, pct){ const l = lumC([1,3,5].map(i=> parseInt(cor.slice(i,i+2),16)*pct/100 + 255*(1-pct/100))); return 1.05/(l+.05) > (l+.05)/(lumC([13,17,23])+.05) ? '#fff' : '#0d1117'; }
+const estC = (cor, urg)=> `--c:${cor};--t:${letra(cor, forca()[urg?2:1])}`, varF = ()=> `--cf:${forca()[1]}%;--cu:${forca()[2]}%`;
 const zoomI = ()=> ZOOM[UI.z] ? UI.z : 2, fracao = ()=> UI.div>=.15 && UI.div<=.85 ? UI.div : .4;
 const MAXD = 90, maxFim = ()=> somaDias(hojeISO(), 30), entre = (a,z)=> Math.round((new Date(z+'T12:00Z')-new Date(a+'T12:00Z'))/864e5)+1;
-const corDe = s => !s ? COR_GR.vazio : GRUPO_DE[s.grupo]==='rodando' ? COR_GR.rodando : COR[s.codigo] || COR_GR[GRUPO_DE[s.grupo]];
+const corDe = s => !s ? COR_GR.vazio : GRUPO_DE[s.grupo]==='rodando' ? COR_GR.rodando : s.codigo==='I|SEM MOTORISTA' ? COR_GR.semMot : COR_GR[GRUPO_DE[s.grupo]];
 const quem = t => t==='carga' ? 'planilha de outubro' : String(t||'').split('@')[0] || 'sem nome', quando = t => t ? new Date(t).toLocaleString('pt-BR',{ day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }) : '';
 const semMot = x => !x.motorista || sem(x.motorista).trim()==='#n/a';
 const faltaCad = x => [semMot(x)&&'motorista', !x.carreta1&&'carreta', !x.operacao&&'operação', !x.programador&&'programador'].filter(Boolean);
@@ -120,7 +134,7 @@ async function periodo(a, z, mexeu){
   if(!a || !z) return; const lim = maxFim(); a = a<INICIO ? INICIO : a>hojeISO() ? hojeISO() : a; z = z>lim ? lim : z<INICIO ? INICIO : z;
   if(a>z){ if(mexeu==='ini') z = [somaDias(a,29), lim].sort()[0]; else a = [somaDias(z,-29), INICIO].sort()[1]; }
   if(entre(a,z)>MAXD){ z = somaDias(a, MAXD-1); window.showToast('O período vai até '+MAXD+' dias. Ajustei a data final.'); }
-  C.dia = ''; uso('periodo', { dias:entre(a,z) }); await ir(z, entre(a,z)); render();
+  C.dia = ''; uso('periodo', { dias:entre(a,z) }); if(await ir(z, entre(a,z))) C.segue = z===hojeISO() ? 'hoje' : ''; render();
 }
 
 // Conceito do Tracking (vem da escala de tripulantes): em cima o que está descoberto, embaixo quem pode cobrir.
@@ -161,31 +175,34 @@ function telaTracking(v){
   const rolagem = $$('.cp-pn:not(.cp-hr) .cp-rola', v).map(e=> [e.scrollTop, e.scrollLeft]);
   v.innerHTML = `
     <div class="cp-barra">${botoesEscala()}<span class="cp-datas"><input type="date" id="cp-ini" aria-label="Início do período" min="${INICIO}" max="${hoje}" value="${ds[0]}"><span>até</span><input type="date" id="cp-fim" aria-label="Fim do período" min="${INICIO}" max="${maxFim()}" value="${ds[n-1]}"></span><small class="cp-qt">(${n} ${n>1?'dias':'dia'} · máx ${MAXD})</small>
-      <span class="cp-per"><button class="cp-b" type="button" id="cp-ant" ${ds[0]>INICIO?'':'disabled'} aria-label="Período anterior" title="Período anterior">‹</button><button class="cp-b" type="button" id="cp-hoje" title="Últimos 30 dias, até hoje">Hoje</button><button class="cp-b" type="button" id="cp-prox" ${C.fim<hoje?'':'disabled'} aria-label="Período seguinte" title="Período seguinte">›</button></span>
+      <span class="cp-per"><button class="cp-b" type="button" id="cp-ant" ${ds[0]>INICIO?'':'disabled'} aria-label="${C.mes?'Mês':'Período'} anterior" title="${C.mes?'Mês':'Período'} anterior">‹</button><button class="cp-b" type="button" id="cp-hoje" title="O mês corrente inteiro, com hoje à vista">Mês atual</button><button class="cp-b" type="button" id="cp-prox" ${C.fim<hoje?'':'disabled'} aria-label="${C.mes?'Mês':'Período'} seguinte" title="${C.mes?'Mês':'Período'} seguinte">›</button></span>
       <select id="cp-op" aria-label="Operação"><option value="">Todas as operações</option>${opc(ops.map(o=>[o,o]), C.op)}</select>
-      <select id="cp-grid" aria-label="Grid"><option value="">Todos os grids</option>${opc(Object.keys(S.grids).map(g=>[g,gridNome(g)]), C.grid)}</select>
+      <span class="cp-eq"><select id="cp-grid" aria-label="Equipe"><option value="">Todas as equipes</option>${opc(Object.keys(S.grids).map(g=>[g,gridNome(g)]), C.grid)}</select><button type="button" id="cp-eqs" aria-label="O que são as equipes" title="O que são ${esc(Object.keys(S.grids).slice(0,2).map(gridNome).join(', '))}…?">?</button></span>
       <input type="search" id="cp-busca" placeholder="Buscar placa ou motorista" value="${esc(C.busca)}">
       <span class="cp-zoom" role="group" aria-label="Zoom da linha do tempo"><button type="button" id="cp-zm" ${zoomI()?'':'disabled'} aria-label="Diminuir zoom" title="Diminuir zoom">−</button><b>${Math.round(z*100)}%</b><button type="button" id="cp-zp" ${zoomI()<ZOOM.length-1?'':'disabled'} aria-label="Aumentar zoom" title="Aumentar zoom">+</button></span>
       <span class="cp-so">🔒 só você vê</span><button class="cp-b" type="button" id="cp-par">Parâmetros</button><button class="cp-b" type="button" id="cp-log">Log</button><button class="cp-b cp-pri" type="button" id="cp-dim">Dimensionamento</button></div>
-    <div class="cp-paineis" style="--div:${fracao()*100}%">
+    <div class="cp-paineis" style="--div:${fracao()*100}%;${varF()}">
     <section class="cp-pn cp-pn1" aria-label="Descobertos"><header><h3>Descobertos</h3>${al.map(a=>`<button type="button" class="cp-chip ${C.al===a.k?'on':''}" data-ca="${a.k}" aria-pressed="${C.al===a.k}" title="${esc(a.nome+': '+a.desc())}"><i style="background:${COR_GR[a.cor]}"></i>${a.nome} <b>${a.m.size}</b><em>${fRk(a.valor)}</em></button>`).join('')}<select id="cp-ordt" aria-label="Ordem dos descobertos">${opc(Object.entries(ORDT), ordt)}</select>
       <span class="cp-dir" title="Faturamento que deixou de entrar pela meta do dia, não custo de caixa."><b class="cp-dia">${dm(d0)}</b>${resumo}</span></header>
       <div class="cp-rola"><div class="cp-in" style="--n:${n};--z:${z}">${eixo(`${topo.length} ${topo.length===1?'conjunto':'conjuntos'} <small>descobertos por dia →</small>`, contT, c=> c.p+(c.p===1?' descoberto':' descobertos'))}<div class="cp-corpo">${fundo}${topo.map(({x,i})=> linha(x, `<em class="cp-bd" title="Meta dos dias parados">${fRk(i.valor)}</em><em class="cp-ct" title="Dias seguidos parado">${i.n}${i.mais?'+':''}d</em>${valeA(ALERTAS[0], x.placa, refP(x.placa,d0))?`<button type="button" class="cp-cob ${C.cob===x.placa?'on':''}" data-cob="${esc(x.placa)}" aria-pressed="${C.cob===x.placa}" title="Ver quem pode cobrir. Só consulta: não grava a troca">Cobrir</button>`:''}`, C.cob===x.placa?'sel':'')).join('') || '<div class="cp-nada">Nada descoberto nesse critério.</div>'}</div></div></div></section>
     <div class="cp-div" id="cp-div" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Altura dos painéis" aria-valuemin="15" aria-valuemax="85" aria-valuenow="${Math.round(fracao()*100)}" title="Arraste para redimensionar os painéis"></div>
-    <section class="cp-pn cp-pn2" aria-label="${cob?'Quem pode cobrir':'Todos os conjuntos'}">${cob ? `<header><h3>Quem pode cobrir ${esc(cob.placa)}</h3><button type="button" class="cp-chip on" id="cp-sair">Voltar para todos ✕</button><span class="cp-txt">${cobre.length} ${cobre.length===1?'motorista':'motoristas'} do grid ${esc(gridNome(cob.grid))} com o conjunto parado em ${dm(d0)}. Só consulta: esta tela ainda não grava a troca. Confirme antes, a folga pode não ter sido lançada.</span></header>`
+    <section class="cp-pn cp-pn2" aria-label="${cob?'Quem pode cobrir':'Todos os conjuntos'}">${cob ? `<header><h3>Quem pode cobrir ${esc(cob.placa)}</h3><button type="button" class="cp-chip on" id="cp-sair">Voltar para todos ✕</button><span class="cp-txt">${cobre.length} ${cobre.length===1?'motorista':'motoristas'} da equipe ${esc(gridNome(cob.grid))} com o conjunto parado em ${dm(d0)}. Só consulta: esta tela ainda não grava a troca. Confirme antes, a folga pode não ter sido lançada.</span></header>`
       : `<header><h3>Conjuntos</h3>${ORDEM_G.map(k=>`<button type="button" class="cp-chip ${C.st===k?'on':''}" data-cs="${k}" aria-pressed="${C.st===k}"><i style="background:${COR_GR[k]}"></i>${esc(nomeG(k))} <b>${conta(k)}</b></button>`).join('')}<select id="cp-ord" aria-label="Ordem">${opc(Object.entries(ORD), ord)}</select><span class="cp-dir"><b>${fP(lanc?rod/lanc:null)}</b> ${lanc<T?'dos lançados':'da frota'} rodando em ${dm(d0)}</span></header>`}
-      <div class="cp-rola"><div class="cp-in" style="--n:${n};--z:${z}">${eixo((cob?'motorista e conjunto':fN(lista.length)+' conjuntos')+(cob?'':' <small>parados por dia →</small>'), cob?new Map():cont, c=> `${c.p} parados de ${c.l} conjuntos lançados`)}<div class="cp-corpo">${fundo}${cob ? cobre.map(({y,cota,s:st,n:k})=> linha(y, `<em class="${cota?'cp-bd':''}" title="Por que o conjunto dele está parado">${esc(cota?'sem cota':CURTO[st.codigo]||st.nome)} ${k}d</em>`, 'mot')).join('') || '<div class="cp-nada">Ninguém deste grid com o conjunto parado neste dia. Todos já estão com viagem, de folga ou descansando.</div>'
-        : lista.map(x=> linha(x, `<button type="button" class="cp-gd" data-cg="${esc(x.grid)}" title="Ver o grid ${esc(gridNome(x.grid))}">${esc(gridNome(x.grid))}</button><em class="cp-ct" title="Dias rodando no período">${fP(usoDe.get(x.placa))}</em>`)).join('') || '<div class="cp-nada">Nenhum conjunto com esses filtros.</div>'}</div></div></div></section></div>`;
-  $$('.cp-rola', v).forEach((e,i)=>{ if(rolagem[i]){ e.scrollTop = rolagem[i][0]; e.scrollLeft = rolagem[i][1]; } else e.scrollLeft = e.scrollWidth; });
+      <div class="cp-rola"><div class="cp-in" style="--n:${n};--z:${z}">${eixo((cob?'motorista e conjunto':fN(lista.length)+' conjuntos')+(cob?'':' <small>parados por dia →</small>'), cob?new Map():cont, c=> `${c.p} parados de ${c.l} conjuntos lançados`)}<div class="cp-corpo">${fundo}${cob ? cobre.map(({y,cota,s:st,n:k})=> linha(y, `<em class="${cota?'cp-bd':''}" title="Por que o conjunto dele está parado">${esc(cota?'sem cota':CURTO[st.codigo]||st.nome)} ${k}d</em>`, 'mot')).join('') || '<div class="cp-nada">Ninguém desta equipe com o conjunto parado neste dia. Todos já estão com viagem, de folga ou descansando.</div>'
+        : lista.map(x=> linha(x, `<button type="button" class="cp-gd" data-cg="${esc(x.grid)}" title="Equipe ${esc(gridNome(x.grid))}${progDe(x.grid)?' · programador: '+esc(progDe(x.grid)):''}. Clique para ver a equipe">${esc(gridNome(x.grid))}</button><em class="cp-ct" title="Dias rodando no período">${fP(usoDe.get(x.placa))}</em>`)).join('') || '<div class="cp-nada">Nenhum conjunto com esses filtros.</div>'}</div></div></div></section></div>`;
+  $$('.cp-rola', v).forEach((e,i)=>{ if(rolagem[i]){ e.scrollTop = rolagem[i][0]; e.scrollLeft = rolagem[i][1]; } else e.scrollLeft = e.scrollWidth;
+    if(C.centra && ih>=0) e.scrollLeft = (ih+1)*larg-(e.clientWidth-(innerWidth<=640?132:300))*.75; }); C.centra = false;      // ao abrir, hoje à vista, com um pouco do que vem
   // os dois painéis andam juntos na horizontal
   const [r1, r2] = $$('.cp-rola', v), junto = (a,b)=> a.addEventListener('scroll', ()=>{ fechaCartao(); if(b.scrollLeft!==a.scrollLeft) b.scrollLeft = a.scrollLeft; }, { passive:true }); junto(r1,r2); junto(r2,r1);
   $('#cp-dim', v).addEventListener('click', ()=>{ C.modo = 'dim'; uso('dimensionamento'); render(); inicio(); }); ligaTroca(v);
   $('#cp-log', v).addEventListener('click', modalLog);
-  const per = (id, f)=> $(id, v).addEventListener('click', async e=>{ e.currentTarget.disabled = true; C.dia = ''; await ir(...f()); render(); });
-  per('#cp-ant', ()=> [[somaDias(C.fim,-C.n), somaDias(INICIO,C.n-1)].sort()[1], C.n]); per('#cp-prox', ()=> [[somaDias(C.fim,C.n), hoje].sort()[0], C.n]); per('#cp-hoje', ()=> [hoje, N]);
+  // vendo um mês inteiro, as setas andam de mês em mês; com datas escolhidas, andam o mesmo número de dias
+  const per = (id, f)=> $(id, v).addEventListener('click', async e=>{ e.currentTarget.disabled = true; C.dia = ''; const [z,k,m=''] = f(); if(await ir(z,k,m)){ C.segue = m ? (m===mesHoje()?'mes':'') : z===hojeISO() ? 'hoje' : ''; C.centra = C.segue==='mes'; } render(); });
+  per('#cp-ant', ()=> C.mes ? doMes(mesMais(C.mes,-1)) : [[somaDias(C.fim,-C.n), somaDias(INICIO,C.n-1)].sort()[1], C.n]); per('#cp-prox', ()=> C.mes ? doMes(mesMais(C.mes,1)) : [[somaDias(C.fim,C.n), hoje].sort()[0], C.n]); per('#cp-hoje', ()=> doMes(mesHoje()));
   const di = $('#cp-ini', v), df = $('#cp-fim', v), troca = (el,m)=> el.addEventListener('change', ()=>{ if(el.value && !el.validity.rangeUnderflow && !el.validity.rangeOverflow) periodo(di.value, df.value, m); }); troca(di,'ini'); troca(df,'fim');
   const b = $('#cp-busca', v); b.addEventListener('input', ()=>{ C.busca = b.value; clearTimeout(C.t); C.t = setTimeout(()=>{ if(S.view!=='capacity' || C.modo!=='tracking') return; telaTracking(v); const x = $('#cp-busca', v); x.focus(); x.setSelectionRange(x.value.length, x.value.length); }, 250); });
   $('#cp-grid', v).addEventListener('change', e=>{ C.grid = e.target.value; telaTracking(v); });
+  $('#cp-eqs', v).addEventListener('click', modalEquipes);
   $('#cp-op', v).addEventListener('change', e=>{ C.op = e.target.value; telaTracking(v); });
   $('#cp-par', v).addEventListener('click', abrePar);
   if(!cob) $('#cp-ord', v).addEventListener('change', e=>{ guarda('ord', e.target.value); telaTracking(v); });
@@ -230,7 +247,7 @@ function barras(p, ds, hoje, crit, larga){
     const tip = `${nome} · ${len} ${len>1?'dias':'dia'} (${dm(ds[b.i])}${len>1?' a '+dm(ds[b.f]):''})`, urg = crit && ds[b.i]<=crit && ds[b.f]>=crit;
     let ob = '', o = null; const faixa = ()=>{ if(o){ ob += `<i style="left:${o[0]/len*100}%;width:${(o[1]-o[0]+1)/len*100}%"></i>`; o = null; } };
     for(let i=b.i;i<=b.f;i++){ const r = C.dias.get(p+'|'+ds[i]); if(r && r.obs){ if(o) o[1] = i-b.i; else o = [i-b.i,i-b.i]; } else faixa(); } faixa();
-    return `<button type="button" class="cp-bl ${b.g==='vazio'?'vz':b.g==='rodando'?'rd':''} ${urg?'ur':''} ${ds[b.i]>hoje?'ag':''}" style="left:${b.i/n*100}%;width:${len/n*100}%;--c:${corDe(b.s)}" data-ct="${esc(p)}|${ds[b.i]}|${ds[b.f]}" aria-label="${esc(p+': '+tip)}">${ob}<span>${esc((len>=2||larga)&&curto?curto+(len>=3?' · '+len+'d':''):'')}</span>${urg?'<u>!</u>':''}</button>`; }).join('');
+    return `<button type="button" class="cp-bl ${b.g==='vazio'?'vz':b.g==='rodando'?'rd':''} ${urg?'ur':''} ${ds[b.i]>hoje?'ag':''}" style="left:${b.i/n*100}%;width:${len/n*100}%;${estC(corDe(b.s), urg)}" data-ct="${esc(p)}|${ds[b.i]}|${ds[b.f]}" aria-label="${esc(p+': '+tip)}">${ob}<span>${esc((len>=2||larga)&&curto?curto+(len>=3?' · '+len+'d':''):'')}</span>${urg?'<u>!</u>':''}</button>`; }).join('');
 }
 
 /* ---------- cartão ao passar o mouse ---------- */
@@ -576,17 +593,34 @@ function frasePar(a){
   const p = P[a.k]; if(!p.on) return 'Alerta desligado.'; const lim = a.k==='par' ? p.lim/60 : a.k==='dir' ? p.lim : 0, t = m => hm(9+lim+m/60), av = []; if(p.mot!=null) for(let m=p.mot; m<p.op && av.length<3; m+=Math.max(1,p.rep)) av.push(t(m));
   return a.caso+(lim?' → limite '+t(0):'')+(p.mot==null?' → não avisa o motorista':av.length?' → motorista '+av.join(', ')+(p.mot+3*Math.max(1,p.rep)<p.op?'…':''):' → sem tempo para avisar o motorista')+' → operador '+t(p.op);
 }
+function coresHTML(){
+  const am = (k, urg, x, w)=> `<span class="cp-bl ${k==='rodando'?'rd':''} ${urg?'ur':''}" style="left:${x}%;width:${w}%;${estC(COR_GR[k], urg)}"><span>${k==='rodando'?'':urg?'Alerta':'Comum'}</span>${urg?'<u>!</u>':''}</span>`;
+  return `<h3>Cores da grade (visão Dia)</h3><p>Escolha a força e a cor de cada situação. O exemplo ao lado mostra como a barra fica.</p>
+    <div class="cp-pills" role="group" aria-label="Força das cores">${Object.entries(FORCA).map(([k,f])=>`<button type="button" class="cp-pill ${f===forca()?'on':''}" data-forca="${k}" aria-pressed="${f===forca()}">${f[0]}</button>`).join('')}<button type="button" class="cp-pill" id="pr-corpad">Voltar às cores padrão</button></div>
+    <div class="cp-cores" style="${varF()}">${COR_NOME.map(([k,t])=>`<label class="cp-cor"><input type="color" data-cor="${k}" value="${COR_GR[k]}" aria-label="Cor de ${t}"><span>${t}</span><span class="cp-am" aria-hidden="true">${k==='rodando' ? am(k,0,0,100) : am(k,0,0,48)+am(k,1,51,49)}</span></label>`).join('')}</div>`;
+}
+function ligaCores(v){
+  const cx = $('#pr-cores', v), refaz = foco =>{ leCores(); cx.innerHTML = coresHTML(); ligaCores(v); const f = foco && $(foco, cx); if(f) f.focus(); };
+  $$('[data-forca]', cx).forEach(b=> b.addEventListener('click', ()=>{ guarda('forca', b.dataset.forca); refaz(`[data-forca="${b.dataset.forca}"]`); }));
+  // 'change' só dispara ao fechar o seletor: enquanto a pessoa arrasta, o seletor não pode sumir
+  $$('[data-cor]', cx).forEach(e=> e.addEventListener('change', ()=>{ guarda('cores', Object.assign({}, UI.cores, { [e.dataset.cor]:e.value })); refaz(`[data-cor="${e.dataset.cor}"]`); }));
+  $('#pr-corpad', cx).addEventListener('click', ()=>{ guarda('cores', {}); guarda('forca', 'media'); refaz('#pr-corpad'); window.showToast('Cores de volta ao padrão.'); });
+}
 function telaPar(v){
   const num = (a, c, rot, un, passo, max)=> `<label><span>${rot}</span><span class="cp-num"><input type="number" inputmode="decimal" min="0" max="${max}" step="${passo}" data-p="${a.k}|${c}" value="${P[a.k][c]??a.def.rep}" ${c==='mot'&&P[a.k].mot==null||c==='rep'&&P[a.k].mot==null?'disabled':''} aria-label="${esc(a.nome+': '+rot+' ('+un+')')}">${un}</span></label>`;
   const chk = (a, c, rot, on)=> `<label class="cp-chk"><input type="checkbox" data-p="${a.k}|${c}" ${on?'checked':''}>${rot}</label>`;
-  v.innerHTML = `<div class="cp-cab"><div><h2>Parâmetros dos alertas</h2><p>Primeiro o sistema avisa o motorista. Se ele não resolver no prazo, o alerta passa para o operador.</p></div><span class="cp-so">🔒 só você vê</span><button class="cp-b" type="button" id="pr-padrao">Restaurar padrão</button><button class="cp-b cp-pri" type="button" id="pr-volta">← Voltar ao Tracking</button></div>
-    <div class="cp-dimc"><p class="cp-faixa">Os alertas da estrada ainda rodam só no exemplo (visão Hora). As mudanças ficam guardadas neste navegador e valem na hora.</p>
+  v.innerHTML = `<div class="cp-cab"><div><h2>Parâmetros</h2><p>Tudo o que se ajusta no Tracking da frota: cores, oficina, dimensionamento e alertas. Fica guardado neste navegador e vale na hora.</p></div><span class="cp-so">🔒 só você vê</span><button class="cp-b" type="button" id="pr-padrao">Restaurar alertas e oficina</button><button class="cp-b cp-pri" type="button" id="pr-volta">← Voltar ao Tracking</button></div>
+    <div class="cp-dimc">
+    <section class="cp-cd" id="pr-cores">${coresHTML()}</section>
+    <section class="cp-cd"><h3>Manutenção longa (visão Dia, dados reais)</h3><p>Quando o conjunto parado na oficina entra em Descobertos.</p><div class="cp-prc"><label><span>Na oficina há mais de</span><span class="cp-num"><input type="number" inputmode="numeric" min="1" max="28" step="1" id="pr-lim" value="${C.limite}">dias</span></label></div></section>
+    <section class="cp-cd"><h3>Premissas do dimensionamento</h3><p>Folgas, férias e reserva para faltas ficam junto da conta, para ver o efeito na hora.</p><div class="cp-links"><button class="cp-b" type="button" id="pr-dim">Abrir as premissas</button></div></section>
+    <section class="cp-cd"><h3>Alertas da estrada</h3><p>Primeiro o sistema avisa o motorista. Se ele não resolver no prazo, o alerta passa para o operador. Por enquanto rodam só no exemplo (visão Hora).</p></section>
     ${ALH.map(a=>{ const p = P[a.k]; return `<section class="cp-cd cp-pr ${p.on?'':'des'}" data-linha="${a.k}"><div class="cp-prt"><h3>${a.nome}</h3>${chk(a,'on','Ligado',p.on)}<p>${a.o}</p></div>
       <div class="cp-prc">${a.un ? num(a,'lim',a.dica,a.un,a.un==='h'?.5:1,a.un==='h'?24:999) : ''}${chk(a,'temMot','Avisar o motorista',p.mot!=null)}${num(a,'mot','Avisar depois de','min',1,600)}${num(a,'rep','Repetir a cada','min',1,120)}${num(a,'op','Passar ao operador depois de','min',1,600)}<span class="cp-can">${chk(a,'sis','Sistema',p.sis)}${chk(a,'zap','WhatsApp',p.zap)}</span></div>
-      <p class="cp-frase" aria-live="polite">${frasePar(a)}</p></section>`; }).join('')}
-    <section class="cp-cd"><h3>Manutenção longa (visão Dia, dados reais)</h3><p>Quando o conjunto parado na oficina entra em Descobertos.</p><div class="cp-prc"><label><span>Na oficina há mais de</span><span class="cp-num"><input type="number" inputmode="numeric" min="1" max="28" step="1" id="pr-lim" value="${C.limite}">dias</span></label></div></section></div>`;
+      <p class="cp-frase" aria-live="polite">${frasePar(a)}</p></section>`; }).join('')}</div>`;
   $('#pr-volta', v).addEventListener('click', ()=>{ C.modo = C.volta || 'tracking'; render(); inicio(); });
-  $('#pr-padrao', v).addEventListener('click', ()=>{ guarda('par', {}); guarda('lim', 3); C.limite = 3; P = lePar(); telaPar(v); window.showToast('Parâmetros de volta ao padrão.'); });
+  ligaCores(v); $('#pr-dim', v).addEventListener('click', ()=>{ C.modo = 'dim'; uso('dimensionamento'); render(); inicio(); });
+  $('#pr-padrao', v).addEventListener('click', ()=>{ guarda('par', {}); guarda('lim', 3); C.limite = 3; P = lePar(); telaPar(v); window.showToast('Alertas e oficina de volta ao padrão.'); });
   $('#pr-lim', v).addEventListener('change', e=>{ const n = Math.min(28, Math.max(1, Math.round(+e.target.value)||3)); e.target.value = n; C.limite = n; guarda('lim', n); });
   $$('[data-p]', v).forEach(x=> x.addEventListener('change', ()=>{ const [k,c] = x.dataset.p.split('|'), a = ALH.find(q=> q.k===k), p = P[k], sec = x.closest('section'), cx = q => $(`[data-p="${k}|${q}"]`, sec);
     if(c==='temMot'){ p.mot = x.checked ? (a.def.mot??0) : null; ['mot','rep'].forEach(q=>{ cx(q).disabled = !x.checked; }); if(x.checked) cx('mot').value = p.mot; }
@@ -632,14 +666,22 @@ function modalResumo(p){
       <h4>Viagens</h4>${tabV(vi)}</div>
     <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button><button class="btn pri" type="button" id="cp-cad">Abrir cadastro completo</button></div>`, bg=> $('#cp-cad', bg).addEventListener('click', ()=>{ fecharModal(); abrirFicha(p); }));
 }
+// o que é cada equipe, com o cadastro de agora: o nome do país é só o nome da equipe
+function modalEquipes(){
+  uso('equipes'); const u = (cs,k)=> [...new Set(cs.map(x=> x[k]).filter(Boolean))].sort().join(', ')||'–';
+  abrirModal(topoM('Equipes da frota', 'O país é só o nome da equipe, não o lugar onde ela roda')+`<div class="modal-b"><p>Cada equipe é um grupo de conjuntos com o seu programador e a sua meta. Na planilha, a equipe aparece como "grid". Quem cobre um conjunto parado é procurado dentro da mesma equipe.</p>
+    <div class="tbl-wrap"><table class="cp-tb"><thead><tr><th>Equipe</th><th>Programador</th><th class="n">Conjuntos</th><th class="n">Motoristas</th><th>Operações</th><th class="n">Meta do mês por conjunto</th></tr></thead><tbody>${gridsDe(S.veic).map(g=>{ const cs = S.veic.filter(x=> x.grid===g);
+      return `<tr><td><button type="button" class="cp-gd" data-eq="${esc(g)}" title="Ver a equipe">${esc(gridNome(g))}</button></td><td>${esc(progDe(g)||'–')}</td><td class="n">${cs.length}</td><td class="n">${new Set(cs.filter(x=> !semMot(x)).map(x=> sem(x.motorista).trim())).size}</td><td>${esc(u(cs,'operacao'))}</td><td class="n">${fR(metaDe(hojeISO().slice(0,7), g))}</td></tr>`; }).join('')}</tbody></table></div></div>
+    <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button></div>`, bg=> $$('[data-eq]', bg).forEach(b=> b.addEventListener('click', ()=>{ const g = b.dataset.eq; fecharModal(); modalGrid(g); })));
+}
 function modalGrid(g){
   const cs = S.veic.filter(x=> x.grid===g), hoje = hojeISO(), ps = janela().filter(d=> d<=hoje), d0 = refC(ps.length?ps:janela()), u = k => [...new Set(cs.map(x=> x[k]).filter(Boolean))].sort().join(', ')||'–';
   let r = 0, l = 0; cs.forEach(x=> ps.forEach(d=>{ const y = gC(x.placa,d); if(y!=='vazio'){ l++; if(y==='rodando') r++; } }));
   const nomes = new Set(cs.filter(x=> !semMot(x)).map(x=> sem(x.motorista).trim()));
-  abrirModal(topoM('Grid '+esc(gridNome(g)), 'Situação em '+esc(fDia(d0)))+`<div class="modal-b"><div class="kv"><div><small>Conjuntos</small><b>${cs.length}</b></div><div><small>Motoristas</small><b>${nomes.size}</b></div><div><small>Rodando no período</small><b>${fP(l?r/l:null)}</b></div><div><small>Meta do mês por conjunto</small><b>${fR(metaDe(d0.slice(0,7), g))}</b></div></div>
+  abrirModal(topoM('Equipe '+esc(gridNome(g)), 'Situação em '+esc(fDia(d0)))+`<div class="modal-b"><div class="kv"><div><small>Conjuntos</small><b>${cs.length}</b></div><div><small>Motoristas</small><b>${nomes.size}</b></div><div><small>Rodando no período</small><b>${fP(l?r/l:null)}</b></div><div><small>Meta do mês por conjunto</small><b>${fR(metaDe(d0.slice(0,7), g))}</b></div></div>
       <div class="cp-sit">${ORDEM_G.map(k=>{ const n = cs.filter(x=> gC(x.placa,d0)===k).length; return n?`<div><i style="background:${COR_GR[k]}"></i><span>${esc(nomeG(k))}</span><b>${n}</b></div>`:''; }).join('')}</div>
       <div class="kv"><div><small>Programadores</small><b>${esc(u('programador'))}</b></div><div><small>Operações</small><b>${esc(u('operacao'))}</b></div></div></div>
-    <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button><button class="btn pri" type="button" id="cp-fg">${C.grid===g?'Mostrar todos os grids':'Ver só este grid'}</button></div>`, bg=> $('#cp-fg', bg).addEventListener('click', ()=>{ C.grid = C.grid===g ? '' : g; fecharModal(); render(); }));
+    <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button><button class="btn pri" type="button" id="cp-fg">${C.grid===g?'Mostrar todas as equipes':'Ver só esta equipe'}</button></div>`, bg=> $('#cp-fg', bg).addEventListener('click', ()=>{ C.grid = C.grid===g ? '' : g; fecharModal(); render(); }));
 }
 function modalLog(){
   uso('log'); abrirModal(topoM('Log de lançamentos', 'As últimas 200 mudanças de status da frota')+'<div class="modal-b"><div id="cp-hl"><p class="sub">Buscando…</p></div></div><div class="modal-f"><button class="btn" type="button" data-close>Fechar</button></div>', bg=> lerHist($('#cp-hl', bg), ()=> sb.from('frt_dias_hist').select('placa,dia,de,para,por,em').order('em',{ ascending:false }).limit(200), 1));
@@ -661,13 +703,14 @@ const dec = (x, c=1)=> x==null||!isFinite(x) ? '–' : x.toLocaleString('pt-BR',
 const falta = s => s==null ? '–' : s<0 ? `<b class="cp-neg">faltam ${fN(-s)}</b>` : s>0 ? `<b class="cp-pos">sobram ${fN(s)}</b>` : '<b class="cp-pos">na conta</b>';
 const soma = (l,k)=> l.reduce((t,x)=> t+(x[k]||0), 0);
 function telaDim(v){
-  const todos = janela(), d0 = refC(todos), ds = todos.filter(d=> d<=d0), P = premissas();
+  // no mês corrente a conta usa os últimos 30 dias: no dia 2, dois dias não dizem quantos motoristas faltam
+  const hoje = hojeISO(), ult = Array.from({length:33}, (_,i)=> somaDias(hoje, i-32)).filter(d=> d>=C.ini0), passado = janela().filter(d=> d<=hoje), todos = C.mes===mesHoje() ? ult : passado.length ? passado : janela(), d0 = refC(todos), ds = todos.filter(d=> d<=d0).slice(C.mes===mesHoje() ? -30 : 0), P = premissas();
   const L = porGrid(ds).map(g=> Object.assign(g, { r:dimensionar(g,P) })), R = L.map(x=>x.r);
   const conj = soma(L,'conj'), mot = soma(L,'motoristas'), ok = R.every(r=> r.fixo!=null);
   const fixo = ok ? soma(R,'fixo') : null, rodz = ok ? soma(R,'rodizio') : null;
   // gente de um grid não cobre outro: a falta é a soma dos grids em que falta, sem descontar a sobra dos outros
   const faltaT = k => ok ? R.reduce((t,r)=> t+Math.max(0,-r[k]),0) : null, fF = faltaT('saldoFixo'), fR0 = faltaT('saldoRodizio');
-  const onde = k => ok ? L.filter(x=> x.r[k]<0).map(x=> gridNome(x.grid)).join(', ') || 'nenhum' : '–';
+  const onde = k => ok ? L.filter(x=> x.r[k]<0).map(x=> gridNome(x.grid)).join(', ') || 'nenhuma' : '–';
   const frase = !ok ? 'Com essas premissas o motorista não rende nenhum dia. Reveja os números abaixo.'
     : fR0===0 && fF===0 ? `Os ${fN(mot)} motoristas dão conta dos ${fN(conj)} conjuntos.`
     : fR0===0 ? `Com rodízio, os ${fN(mot)} motoristas dão conta dos ${fN(conj)} conjuntos. Com motorista fixo, faltam ${fN(fF)}.`
@@ -682,13 +725,13 @@ function telaDim(v){
     <div class="cp-cab"><div><h2>Dimensionamento</h2><p>Transpanorama · ${fN(conj)} conjuntos · ${dm(ds[0])} a ${dm(d0)} · motoristas por conjunto</p></div><span class="cp-so">🔒 só você vê</span><button class="cp-b" type="button" id="cp-volta">← Voltar ao Tracking</button></div>
     <div class="cp-dimc">
     <p class="cp-faixa"><b>${esc(frase)}</b></p>
-    <section class="cp-cd"><h3>Os cenários lado a lado</h3><p>Quadro de hoje: ${fN(mot)} motoristas no cadastro para ${fN(conj)} conjuntos. Quantos cada cenário pede.</p><div class="tbl-wrap"><table class="cp-tb cp-cen"><thead><tr><th></th><th class="n"><b>Hoje</b><small>no cadastro</small></th><th class="n"><b>Fixo</b><small>sem rodízio</small></th><th class="n"><b>Rodízio</b><small>dentro do grid</small></th></tr></thead><tbody>
-      ${lin('Motoristas', fN(mot), num(fixo), num(rodz), 1)}${lin('Motoristas por conjunto', porC(mot), porC(fixo), porC(rodz), 1)}${lin('Motoristas que faltam', '–', num(fF), num(fR0), 1)}${lin('Grids em que falta', '–', esc(onde('saldoFixo')), esc(onde('saldoRodizio')))}</tbody></table></div>
+    <section class="cp-cd"><h3>Os cenários lado a lado</h3><p>Quadro de hoje: ${fN(mot)} motoristas no cadastro para ${fN(conj)} conjuntos. Quantos cada cenário pede.</p><div class="tbl-wrap"><table class="cp-tb cp-cen"><thead><tr><th></th><th class="n"><b>Hoje</b><small>no cadastro</small></th><th class="n"><b>Fixo</b><small>sem rodízio</small></th><th class="n"><b>Rodízio</b><small>dentro da equipe</small></th></tr></thead><tbody>
+      ${lin('Motoristas', fN(mot), num(fixo), num(rodz), 1)}${lin('Motoristas por conjunto', porC(mot), porC(fixo), porC(rodz), 1)}${lin('Motoristas que faltam', '–', num(fF), num(fR0), 1)}${lin('Equipes em que falta', '–', esc(onde('saldoFixo')), esc(onde('saldoRodizio')))}</tbody></table></div>
       <p><b>Fixo:</b> todo conjunto com motorista todos os dias, até na oficina ou sem cota. <b>Rodízio:</b> quem está com o caminhão parado cobre a folga dos outros.${C.mot?` Dos ${fN(C.mot.n)} motoristas com CT-e no período, ${fN(C.mot.varios)} (${fP(C.mot.varios/C.mot.n)}) dirigiram mais de um conjunto.`:''}</p></section>
     <section class="cp-cd"><h3>Quanto a falta de motorista parou a frota</h3><p>Dias de conjunto parado por folga, férias ou falta de motorista, com o valor pela meta do dia.</p><div class="cp-kp"><div><b>${fN(soma(L,'folga')+soma(L,'ferias')+soma(L,'semMotorista'))}</b><span>dias parados</span></div><div><b>${fRk(soma(L,'valor'))}</b><span>pela meta</span></div><div><b>${fN(soma(L,'folga'))}</b><span>dias de folga</span></div><div><b>${fN(soma(L,'ferias'))}</b><span>dias de férias</span></div><div><b>${fN(soma(L,'semMotorista'))}</b><span>dias sem motorista</span></div></div></section>
-    <section class="cp-cd"><h3>Por grid</h3><p>A sobra de um grid não cobre a falta de outro.</p><div class="tbl-wrap"><table class="cp-tb"><thead><tr><th>Grid</th><th class="n">Conjuntos</th><th class="n">Motoristas</th><th class="n">Por conjunto</th><th class="n">Precisa (fixo)</th><th class="n">Saldo</th><th class="n">Precisa (rodízio)</th><th class="n">Saldo</th><th class="n">Parado por motorista</th></tr></thead><tbody>
+    <section class="cp-cd"><h3>Por equipe</h3><p>A sobra de uma equipe não cobre a falta de outra.</p><div class="tbl-wrap"><table class="cp-tb"><thead><tr><th>Equipe</th><th class="n">Conjuntos</th><th class="n">Motoristas</th><th class="n">Por conjunto</th><th class="n">Precisa (fixo)</th><th class="n">Saldo</th><th class="n">Precisa (rodízio)</th><th class="n">Saldo</th><th class="n">Parado por motorista</th></tr></thead><tbody>
       ${L.map(x=>`<tr><td>${esc(gridNome(x.grid))}</td><td class="n">${x.conj}</td><td class="n">${x.motoristas}</td><td class="n">${dec(x.motoristas/x.conj,2)}</td><td class="n">${x.r.fixo??'–'}</td><td class="n">${falta(x.r.saldoFixo)}</td><td class="n">${x.r.rodizio??'–'}</td><td class="n">${falta(x.r.saldoRodizio)}</td><td class="n">${fRk(x.valor)}</td></tr>`).join('')}</tbody></table></div></section>
-    <section class="cp-cd"><h3>Premissas</h3><p>${manual?'Usando os números digitados, iguais para todos os grids.':'Usando o que está lançado na Torre, grid a grid. Digite para simular.'}</p>
+    <section class="cp-cd"><h3>Premissas</h3><p>${manual?'Usando os números digitados, iguais para todas as equipes.':'Usando o que está lançado na Torre, equipe a equipe. Digite para simular.'}</p>
       <div class="cp-prem"><label>Folgas por motorista em 30 dias<input type="text" inputmode="decimal" id="cp-folga" value="${dec(P.folga==null?med('folga'):P.folga)}"></label><label>Férias por motorista em 30 dias<input type="text" inputmode="decimal" id="cp-ferias" value="${dec(P.ferias==null?med('ferias'):P.ferias)}"></label><label>Reserva para faltas (%)<input type="text" inputmode="decimal" id="cp-res" value="${dec(P.reservaPct)}"></label></div>
       <div class="cp-pills"><button class="cp-pill ${manual?'':'on'}" type="button" id="cp-lanc">O que está lançado</button><button class="cp-pill" type="button" id="cp-2x7">Simular 2 folgas a cada 7 dias e férias de 30 dias por ano</button></div><p>Simulação de quadro, não parecer sobre a lei ou a convenção coletiva.</p></section>
     <section class="cp-cd"><h3>A conta, passo a passo</h3><div class="cp-pills">${[['fixo','Fixo'],['rodizio','Rodízio']].map(([k,t])=>`<button type="button" class="cp-pill ${cen===k?'on':''}" data-cen="${k}" aria-pressed="${cen===k}">${t}</button>`).join('')}</div><div class="tbl-wrap"><table class="cp-tb cp-conta"><tbody>
@@ -698,10 +741,10 @@ function telaDim(v){
       ${passo('− Reserva para faltas', num(soma(R,'reserva')), `${dec(P.reservaPct)}% dos dias que sobram`)}
       ${passo('= Dias de motorista disponíveis', num(disp), `${dec(mot?disp/mot:0)} dias por motorista`, 'forte')}
       ${passo('Dias que a frota precisa', num(nec), cen==='fixo' ? `${fN(conj)} conjuntos × ${W} dias` : 'rodando + parado só por falta de motorista (folga, 36h, férias)')}
-      ${passo(disp>=nec?'= Sobra de dias':'= Falta de dias', num(Math.abs(disp-nec)), 'na frota toda; a falta de pessoas é contada grid a grid', 'forte')}</tbody></table></div></section>
+      ${passo(disp>=nec?'= Sobra de dias':'= Falta de dias', num(Math.abs(disp-nec)), 'na frota toda; a falta de pessoas é contada equipe a equipe', 'forte')}</tbody></table></div></section>
     <section class="cp-cd"><h3>O que estes números ainda não mostram</h3><ul>
       <li>O histórico começa em 01/10/2026: ainda não dá para ver os meses de pico.</li>
-      <li>${usa36.length && usa36.length<L.length ? `O descanso de 36h só foi lançado em: ${esc(usa36.join(', '))}. Nos outros grids a folga pode estar maior do que aparece.` : 'A folga tirada na estrada só conta quando é lançada.'}</li>
+      <li>${usa36.length && usa36.length<L.length ? `O descanso de 36h só foi lançado em: ${esc(usa36.join(', '))}. Nas outras equipes a folga pode estar maior do que aparece.` : 'A folga tirada na estrada só conta quando é lançada.'}</li>
       <li>Folga tirada enquanto o caminhão está na oficina não aparece, porque o dia é lançado como manutenção.</li>
       <li>Faltas, afastados e férias programadas não estão na Torre. Use a reserva para simular.</li></ul></section></div>`;
   $('#cp-volta', v).addEventListener('click', ()=>{ C.modo = 'tracking'; render(); inicio(); });
@@ -737,6 +780,7 @@ body.cp-on .modal h3{font-size:18px}body.cp-on .modal .btn{border-radius:9px;fon
 body.cp-on #ac-btn{background:#0d1117!important;border-color:#0d1117!important;color:#fff!important}
 #view-capacity.active{gap:0}
 .cp-barra,.cp-chips{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--bg)}
+.cp-eq{display:inline-flex;align-items:center;gap:4px}#cp-eqs{width:24px;height:24px;border:1px solid var(--line-2);border-radius:50%;background:transparent;color:var(--ink-3);font:600 12px var(--f);cursor:pointer;padding:0}#cp-eqs:hover{background:#f8efdc;color:var(--ink)}
 .cp-barra select,.cp-barra input,.cp-pn select,.cp-b{border:1px solid var(--line-2);background:#fcfcfd;border-radius:9px;padding:5px 9px;font-size:13.5px;min-height:32px;color:var(--ink)}
 .cp-barra input{width:220px}.cp-b:hover:not(:disabled){background:#fff;border-color:#9aa3b0}.cp-b:disabled{opacity:.4;cursor:default}
 .cp-per{display:inline-flex;align-items:center;gap:6px}.cp-per b{font-weight:500;font-size:13.5px;min-width:112px;text-align:center}
@@ -757,10 +801,10 @@ body.cp-on #ac-btn{background:#0d1117!important;border-color:#0d1117!important;c
 .cp-d.hoje b,.cp-d.hoje small{color:#c62828;font-weight:700}.cp-d.sel{background:#0d1117}.cp-d.sel b,.cp-d.sel small{color:#fff}
 .cp-corpo{position:relative}.cp-fundo{position:absolute;top:0;bottom:0;left:var(--nome);right:0;display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));pointer-events:none}.cp-fundo .fds{background:rgba(148,163,184,.1)}.cp-fundo{z-index:1}.cp-bl{z-index:1}.cp-fundo .cp-agora{z-index:2}
 /* o botão ocupa a linha toda (fácil de acertar); o desenho é a barra fina do ::before */
-.cp-bl{position:absolute;top:0;height:100%;border:0;background:none;padding:0 7px;font-size:10.5px;font-weight:500;text-align:left;color:color-mix(in srgb,var(--c) 62%,#0d1117)}.cp-bl::before{content:'';position:absolute;left:1px;right:1px;top:50%;height:16px;transform:translateY(-50%);border-radius:4px;background:color-mix(in srgb,var(--c) 20%,#fff);box-shadow:inset 2px 0 0 var(--c)}.cp-bl span{position:sticky;left:calc(var(--nome) + 7px);display:inline-block;vertical-align:middle;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:clip}
-.cp-bl.rd::before{height:4px;border-radius:2px;background:var(--c);box-shadow:none;opacity:.75}.cp-bl.rd>i{top:calc(50% + 4px)}.cp-bl.ur::before{background:color-mix(in srgb,var(--c) 38%,#fff)}.cp-bl.vz::before{height:0;border-top:2px dotted #b4bcc7;background:none;box-shadow:none;border-radius:0}
-.cp-bl.ag{opacity:.6}.cp-bl.ag::before{background:none;box-shadow:none;border:1px dashed var(--c)}.cp-bl>i{position:absolute;top:calc(50% + 9px);height:2px;border-radius:1px;background:#64748b;opacity:.75}.cp-bl:hover,.cp-bl:focus-visible{z-index:3;outline:0}.cp-bl:hover::before,.cp-bl:focus-visible::before{outline:1.5px solid #0d1117;outline-offset:1px}
-.cp-bl u{position:absolute;top:50%;margin-top:-6px;right:5px;width:12px;height:12px;border-radius:50%;background:#c4473f;color:#fff;font-size:8.5px;font-weight:700;line-height:12px;text-align:center;text-decoration:none}
+.cp-bl{position:absolute;top:0;height:100%;border:0;background:none;padding:0 7px;font-size:10.5px;font-weight:500;text-align:left;color:var(--t,color-mix(in srgb,var(--c) 62%,#0d1117))}.cp-bl::before{content:'';position:absolute;left:1px;right:1px;top:50%;height:16px;transform:translateY(-50%);border-radius:4px;background:color-mix(in srgb,var(--c) var(--cf,20%),#fff);box-shadow:inset 2px 0 0 var(--c)}.cp-bl span{position:sticky;left:calc(var(--nome) + 7px);display:inline-block;vertical-align:middle;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.cp-bl.rd::before{height:4px;border-radius:2px;background:var(--c);box-shadow:none;opacity:.75}.cp-bl.rd>i{top:calc(50% + 4px)}.cp-bl.ur::before{background:color-mix(in srgb,var(--c) var(--cu,38%),#fff)}.cp-bl.vz::before{height:0;border-top:2px dotted #b4bcc7;background:none;box-shadow:none;border-radius:0}
+.cp-bl.ag{opacity:.75;--t:#374151}.cp-bl.ag::before{background:none;box-shadow:none;border:1px dashed var(--c)}.cp-bl>i{position:absolute;top:calc(50% + 9px);height:2px;border-radius:1px;background:#64748b;opacity:.75}.cp-bl:hover,.cp-bl:focus-visible{z-index:3;outline:0}.cp-bl:hover::before,.cp-bl:focus-visible::before{outline:1.5px solid #0d1117;outline-offset:1px}
+.cp-bl u{position:absolute;top:50%;margin-top:-6px;right:5px;width:12px;height:12px;border-radius:50%;background:#c4473f;color:#fff;font-size:8.5px;font-weight:700;line-height:12px;text-align:center;text-decoration:none;box-shadow:0 0 0 1.5px #fff}
 .cp-troca{display:inline-flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden;background:#fcfcfd}.cp-troca button{border:0;background:none;padding:0 14px;min-height:30px;font-size:13.5px;color:var(--ink-2)}.cp-troca .on{background:#0d1117;color:#fff}
 .cp-demo{margin:0;padding:7px 14px;background:#fdf8e8;border-bottom:1px solid #ecd28e;font-size:13px;color:#4b3a0c}.cp-hr .cp-eixo{height:62px}.cp-hr .cp-eixo .cp-l{display:block;background:none}.cp-hr .cp-corpo .cp-l{background:none}.cp-hr .cp-r{height:36px}.cp-hr .cp-r.cp-eixo{height:62px}
 .cp-hd{position:absolute;top:0;height:100%;padding:7px 8px;border-left:1px solid #aab1bc}.cp-hd.fds{background:#e7eaef}.cp-hd b{position:sticky;left:calc(var(--nome) + 8px);font-size:12.5px;font-weight:600}.cp-hh{position:absolute;top:29px;padding-left:4px;border-left:1px solid var(--line-2);font-family:var(--fm);font-size:10.5px;color:var(--ink-3)}.cp-vd{border-left:1px solid #cbd1d9}
@@ -774,7 +818,7 @@ body.cp-on #ac-btn{background:#0d1117!important;border-color:#0d1117!important;c
 .cp-leg{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--ink-2)}.cp-leg span{display:inline-flex;align-items:center;gap:5px}.cp-leg i{width:10px;height:10px;border-radius:2px}.cp-leg .gh{background:repeating-linear-gradient(135deg,#f3cfcb 0,#f3cfcb 2px,#fdf4f3 2px,#fdf4f3 4px);border-left:2px solid #c4473f}.cp-leg .ag{border:1px dashed #64748b}
 .cp-bl u.f{background:#a9b1bd}.cp-bl.h-ev::before{background:color-mix(in srgb,var(--c) 35%,#fff)}.cp-bl.h-ev.op{--c:#c4473f}.cp-bl.h-ev.mot{--c:#c08a2c}.cp-bl.h-ev>i{top:50%;height:8px;width:8px;margin:-4px 0 0 -4px;border-radius:50%;background:var(--c);opacity:1}.cp-bl.h-ev span{position:absolute;left:calc(100% + 8px);top:50%;transform:translateY(-50%);max-width:none;overflow:visible;font-size:12px;color:var(--ink)}
 .cp-passos{margin:0;padding:0;list-style:none;display:grid;gap:5px;font-size:14px}.cp-passos li{border-left:2px solid var(--line-2);padding-left:10px}.cp-passos b{font-family:var(--fm);font-weight:600;margin-right:6px}.cp-nota{display:grid;gap:4px;font-size:13px}.cp-nota input{border:1px solid var(--line-2);border-radius:9px;padding:9px 11px;font-size:15px;background:#fff;color:var(--ink)}
-.cp-pr{gap:10px}.cp-pr.des .cp-prc{opacity:.45}.cp-prt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}.cp-prc{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 22px;font-size:13px}.cp-prc label:not(.cp-chk){display:grid;gap:4px;color:var(--ink-2)}.cp-num{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3)}.cp-num input{width:84px;border:1px solid var(--line-2);border-radius:9px;background:#fff;padding:7px 10px;font-family:var(--fm);font-size:15px;color:var(--ink)}.cp-num input:disabled{opacity:.4}.cp-chk{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-size:13px;cursor:pointer}.cp-chk input{width:17px;height:17px;accent-color:#0d1117}.cp-can{display:inline-flex;gap:14px}#view-capacity .cp-frase{font-size:13.5px;color:var(--ink);background:#eef0f3;border-radius:8px;padding:7px 11px}
+.cp-cores{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:8px 26px;margin-top:4px}.cp-cor{display:flex;align-items:center;gap:10px;font-size:13.5px}.cp-cor input{flex:none;width:44px;height:32px;padding:2px;border:1px solid var(--line-2);border-radius:9px;background:#fff;cursor:pointer}.cp-cor>span:not(.cp-am){flex:0 0 106px}.cp-am{position:relative;flex:1 1 130px;height:30px;min-width:130px}.cp-am .cp-bl{pointer-events:none}.cp-links{display:flex;flex-wrap:wrap;gap:8px}.cp-pr{gap:10px}.cp-pr.des .cp-prc{opacity:.45}.cp-prt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}.cp-prc{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 22px;font-size:13px}.cp-prc label:not(.cp-chk){display:grid;gap:4px;color:var(--ink-2)}.cp-num{display:inline-flex;align-items:center;gap:7px;color:var(--ink-3)}.cp-num input{width:84px;border:1px solid var(--line-2);border-radius:9px;background:#fff;padding:7px 10px;font-family:var(--fm);font-size:15px;color:var(--ink)}.cp-num input:disabled{opacity:.4}.cp-chk{display:inline-flex;align-items:center;gap:7px;min-height:36px;font-size:13px;cursor:pointer}.cp-chk input{width:17px;height:17px;accent-color:#0d1117}.cp-can{display:inline-flex;gap:14px}#view-capacity .cp-frase{font-size:13.5px;color:var(--ink);background:#eef0f3;border-radius:8px;padding:7px 11px}
 span.cp-bl{display:flex;align-items:center}span.cp-bl>span{position:sticky;z-index:1}
 .cp-mont{padding:9px 14px;background:#e9ebef;border-bottom:1px solid var(--line);display:grid;gap:6px}.cp-mont p{margin:0;font-size:13px;color:var(--ink-2)}.cp-mont p.cp-neg{color:var(--red)}.cp-pss{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.cp-ps.ruim{border:1px solid #d9a09b;background:#fdf1f0}.cp-ps:disabled{cursor:default}.cp-ac{display:flex;flex-wrap:wrap;gap:6px}.cp-ac .cp-b{background:#fff}.cp-ac .cp-pri{background:#0d1117;color:#fff}.cp-mot.cp-qs{color:#6b5410}.cp-ps{display:grid;gap:1px;text-align:left;border:1px dashed #9aa3b0;border-radius:9px;background:#fcfcfd;padding:6px 11px;color:var(--ink);min-width:0}.cp-ps small{font-size:11px;color:var(--ink-3)}.cp-ps b{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cp-ps.ok{border-style:solid;border-color:#9cc4b6;background:#eef6f2}.cp-ps.on{border:1px solid #0d1117;box-shadow:0 0 0 1px #0d1117}.cp-lk{border:0;background:none;text-decoration:underline;font-size:13px;color:var(--ink);padding:4px 6px}.cp-r.nao .cp-bl{opacity:.5}.cp-r.nao .cp-nm b,.cp-cc.nao b{color:#5d6673;font-weight:500}.cp-mot{position:absolute;top:50%;transform:translateY(-50%);z-index:3;font-size:11.5px;color:#8a3b34;background:var(--bg);padding:1px 6px;border-radius:5px;white-space:nowrap}.cp-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.cp-form select{border:1px solid var(--line-2);border-radius:9px;padding:9px 11px;font-size:15px;background:#fff;color:var(--ink)}
 .cp-hora.fim{transform:translateX(-100%)}.cp-hora.com{transform:none}.cp-d.fds:not(.sel){background:#e7eaef}.cp-rel{font-family:var(--fm);font-size:13px;color:var(--ink);margin-left:12px}.cp-nada{position:sticky;left:0;width:max-content;max-width:min(100%,92vw);padding:18px 14px;color:var(--ink-3);font-size:13px}
@@ -803,5 +847,6 @@ span.cp-bl{display:flex;align-items:center}span.cp-bl>span{position:sticky;z-ind
 @media(max-width:640px){.cp-vg .cp-in{--nome:132px}.cp-vg .cp-corpo .cp-nm span{display:block}.cp-chips{flex-wrap:nowrap;overflow-x:auto}.cp-chips>*{flex:none}.cp-in{--nome:132px;--dia:46px}.cp-n span,.cp-n .cp-gd,.cp-n .cp-bd,.cp-n .cp-oc,.cp-n small{display:none}.cp-troca{width:100%}.cp-troca button{flex:1 1 auto;min-height:44px;padding:0 6px;font-size:12.5px}.cp-ps{padding:6px 8px}.cp-ps b{font-size:12px}.cp-n b{flex:1}.cp-r.mot .cp-n span{display:block}.cp-r.mot .cp-n b,.cp-pn1 .cp-n .cp-ct{display:none}.cp-r .cp-cob{min-height:32px}.cp-r.mot .cp-n em:not(.cp-ct){display:none}.cp-pn1 .cp-r.mot .cp-nm span,.cp-hr .cp-nm b{font-size:11px}.cp-pn>header{flex-wrap:nowrap;overflow-x:auto}.cp-pn>header>*{flex:none}.cp-pn>header .cp-txt,.cp-pn>header .cp-dir{max-width:78vw}.cp-datas{width:100%}.cp-barra .cp-datas input{flex:1 1 0;width:auto;min-width:0}.cp-qt{display:none}.cp-zoom{min-height:44px;flex:1;justify-content:space-between}.cp-zoom button{width:44px;min-height:42px}.cp-per .cp-b{flex:1}.cp-barra select{flex:1 1 130px}.cp-barra input{flex:1 1 100%}.cp-barra select,.cp-barra input,.cp-b,.cp-chip,.cp-pn select,.cp-pill{min-height:44px}.cp-per{width:100%}.cp-per b{flex:1}.cp-per .cp-b{min-width:44px}.cp-pri{flex:1}.cp-dir{margin-left:0}.cp-r{height:38px}.cp-eixo{height:54px}.cp-bl::before{height:20px}.cp-bl>i{top:calc(50% + 11px)}.cp-cab,.cp-dimc{padding-left:14px;padding-right:14px}
  .cp-conta tr{display:grid;grid-template-columns:1fr auto}.cp-conta td{border:0;padding-bottom:0}.cp-conta td.n{width:auto;padding-right:0}.cp-conta td.sub{grid-column:1/3;padding:0 0 7px;border-bottom:1px solid #e9ebef}}
 `; document.head.appendChild(css);
-window.FR_capacity = { render };
+// chamado pelo menu: abre sempre no Dia, no mês corrente
+window.FR_capacity = { render, abrir(modo){ fechaCartao(); if(modo==='param'){ if(C.modo!=='param') C.volta = C.modo==='dim' ? 'tracking' : C.modo; C.modo = 'param'; return; } C.modo = 'tracking'; C.segue = 'mes'; C.dia = ''; C.centra = true; } };
 })();

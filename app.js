@@ -292,14 +292,15 @@ setInterval(recarregar, 120000);
 /* ---------- navegação ---------- */
 const VIEWS =['apresentacao','painel','capacity','analise','hoje','quadro','faturamento','sugestoes','equipe'];
 const TITULOS = { apresentacao:'Apresentação', painel:'Painel', capacity:'Capacity360 › Tracking da frota', analise:'Análise', hoje:'Hoje', quadro:'Quadro do mês', faturamento:'Faturamento × meta', sugestoes:'Sugestões', equipe:'Equipe' };
-$$('.nav').forEach(b=> b.addEventListener('click', ()=> irPara(b.dataset.view)));
-function irPara(v){
+$$('.nav').forEach(b=> b.addEventListener('click', ()=> irPara(b.dataset.view, b.dataset.modo)));
+function irPara(v, modo){
   const cg = $('#carregando'); if(cg) cg.hidden = true;
   if(!VIEWS.includes(v) || (v==='equipe' && !ehAdmin()) || (v==='capacity' && !(ehDono() && window.FR_capacity))) v = 'hoje';
   document.body.classList.toggle('cp-on', v==='capacity');   // visual do Capacity360 só nessa tela
   if(v!=='capacity') document.body.classList.remove('cp-trk');
+  if(v==='capacity' && window.FR_capacity.abrir) window.FR_capacity.abrir(modo);
   S.view = v; history.replaceState(null, '', '#'+v); if(v!=='apresentacao') lsSet('frt_view', v);
-  $$('.nav').forEach(b=> b.classList.toggle('on', b.dataset.view===v));
+  $$('.nav').forEach(b=> b.classList.toggle('on', b.dataset.view===v && (b.dataset.modo||'')===(modo||'')));
   $$('.view').forEach(s=> s.classList.toggle('active', s.id==='view-'+v));
   render(); window.scrollTo(0,0);
   const on = $('.nav.on'); if(on && innerWidth < 900) on.scrollIntoView({ block:'nearest', inline:'center' });
