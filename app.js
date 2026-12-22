@@ -76,17 +76,27 @@ const tag2 = ()=> pre2() ? ' <span class="tag">🔒 só você vê até 30/11</sp
 $$('.nome-sistema').forEach(el=> el.textContent = NOME);
 
 /* ---------- modal ---------- */
+let voltaFoco = null;    // quem abriu a janela recebe o foco de volta quando ela fecha
 function abrirModal(html, onMount){
-  const root = $('#modal-root'); root.innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">'+html+'</div></div>';
-  const bg = root.firstChild;
-  bg.addEventListener('mousedown', e=>{ if(e.target===bg) fecharModal(); });
+  const root = $('#modal-root'); if(!root.firstChild) voltaFoco = document.activeElement; root.innerHTML = '<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">'+html+'</div></div>';
+  const bg = root.firstChild, tit = $('h3', bg); if(tit){ tit.id = tit.id || 'modal-tit'; bg.firstChild.setAttribute('aria-labelledby', tit.id); }
+  bg.addEventListener('mousedown', e=>{ if(e.target===bg && e.detail<2) fecharModal(); });     // o 2º clique de um clique duplo não fecha o que o 1º abriu
   $$('[data-close]', bg).forEach(b=> b.addEventListener('click', fecharModal));
   document.addEventListener('keydown', escModal);
   if(onMount) onMount(bg);
   return bg;
 }
-function escModal(e){ if(e.key==='Escape') fecharModal(); }
-function fecharModal(){ $('#modal-root').innerHTML=''; document.removeEventListener('keydown', escModal); }
+function escModal(e){
+  if(e.key==='Escape') return fecharModal();
+  if(e.key!=='Tab') return; const m = $('#modal-root .modal'); if(!m) return;      // o Tab não sai da janela para a tela de trás
+  const l = $$('a[href],button,input,select,textarea,[tabindex="0"]', m).filter(x=> !x.disabled && x.getClientRects().length); if(!l.length) return;
+  const i = l.indexOf(document.activeElement); if(i<0 || e.shiftKey && i===0 || !e.shiftKey && i===l.length-1){ e.preventDefault(); l[e.shiftKey ? l.length-1 : 0].focus(); }
+}
+function fecharModal(){
+  $('#modal-root').innerHTML=''; document.removeEventListener('keydown', escModal); document.dispatchEvent(new Event('modal-fechou')); let q = voltaFoco; voltaFoco = null; if(!q || q===document.body) return;
+  if(!q.isConnected) q = q.id && document.getElementById(q.id);                    // a tela foi redesenhada: procura o mesmo botão
+  if(q && q.focus) q.focus({ preventScroll:true });
+}
 
 /* ---------- tema ---------- */
 function aplicarTemaBotoes(){
@@ -153,6 +163,8 @@ async function sessao(session){
   S.f.prog = salvo===null ? (data.programador||'') : salvo==='*' ? '' : salvo;
   S.fatF.sit = lsGet('frt_fat_sit:'+S.email, '');
   await carregarBase();
+  // espera os outros arquivos da página (capacity.js): se os dados chegassem antes, a tela do Tracking caía na Hoje (22/12)
+  if(document.readyState==='loading') await new Promise(ok=> document.addEventListener('DOMContentLoaded', ok, { once:true }));
   // quem é novo entra pela Apresentação; depois, pela última tela
   // quem já tem a conta há mais de 2 dias não é novo, mesmo que o navegador não guarde memória (o Marcos caiu na Apresentação
   // em 09/12 com a regra só no localStorage)
@@ -1806,7 +1818,7 @@ $('#btn-tour').addEventListener('click', ()=> tourAbrir('botao'));
 
 /* ---------- partida ---------- */
 // o que a tela Capacity360 (capacity.js) usa daqui
-window.FR_int = { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, ehDono };
+window.FR_int = { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, ehDono, modalStatus, podeEscrever };
 window.FR = { sb, get email(){ return S.email; }, get nome(){ return (S.membro&&S.membro.nome) || S.email.split('@')[0]; }, view:()=>S.view, titulo:()=>TITULOS[S.view], irPara };
 aplicarTemaBotoes();
 sb.auth.getSession().then(({data})=>{ if(!data.session) telaLogin(); });
