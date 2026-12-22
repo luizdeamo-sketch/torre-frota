@@ -75,7 +75,7 @@ function rotulo(el){
   const b = el.closest('button,a,[role=button],summary,label,tr,td[data-c]'); if(!b) return null;
   if(b.matches('tr,td')) return b.matches('td[data-c]') ? 'quadrinho do quadro' : 'linha';      // não grava o conteúdo (placas, nomes)
   if(b.dataset.stPlaca) return 'status do dia';
-  if(b.dataset.ficha) return 'ficha do conjunto';
+  if(b.dataset.ficha || b.dataset.cf) return 'ficha do conjunto';
   return (b.getAttribute('aria-label') || b.getAttribute('title') || b.textContent || '').replace(/\s+/g,' ').trim().replace(/[A-Z]{3}\d[A-Z0-9]\d{2}/g,'placa').slice(0,60) || b.tagName.toLowerCase();
 }
 let cliques = [];

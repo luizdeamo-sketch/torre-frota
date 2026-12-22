@@ -134,7 +134,8 @@ $('#btn-sair').addEventListener('click', async ()=>{ await sb.auth.signOut({ sco
 let iniciado = false;
 sb.auth.onAuthStateChange((ev, session)=>{ setTimeout(()=> sessao(session), 0); });
 async function sessao(session){
-  if(!session){ S.membro = null; S.email=''; iniciado = false; S.entrando = ''; telaLogin(); return; }
+  if(!session){ document.body.classList.remove('cp-on','cp-trk'); const vc = $('#view-capacity'); vc.innerHTML = ''; vc.classList.remove('active');   // a tela do dono não fica para quem entrar depois
+    S.membro = null; S.email=''; iniciado = false; S.entrando = ''; telaLogin(); return; }
   // o login dispara dois eventos quase juntos; sem esta trava a torre carregava tudo duas vezes e abria o passo a passo duas vezes (16/11)
   const email = session.user.email.toLowerCase();
   if((iniciado || S.entrando===email) && S.email === email) return;
@@ -146,6 +147,7 @@ async function sessao(session){
   const PAP = { admin:'Gestor', programador:'Programador', leitura:'Leitura' };
   $('#quem').textContent = (data.nome || S.email) + ' · ' + PAP[data.papel];
   $$('[data-admin]').forEach(el=> el.hidden = !ehAdmin());
+  $$('[data-dono]').forEach(el=> el.hidden = !ehDono());
   // o programador abre nos caminhões dele; a escolha que ele fizer depois fica lembrada ('*' = todos)
   const salvo = lsGet('frt_f_prog:'+S.email, null);
   S.f.prog = salvo===null ? (data.programador||'') : salvo==='*' ? '' : salvo;
@@ -268,7 +270,7 @@ async function gravarSoVazios(linhas){
 // dados sempre frescos: ao voltar para a aba e a cada 2 minutos, sem atrapalhar quem está digitando ou com janela aberta
 async function recarregar(){
   if(S._recarregando || !S.membro || document.hidden || window.FR_tour || $('#modal-root').innerHTML
-     || ['INPUT','TEXTAREA','SELECT'].includes((document.activeElement||{}).tagName) || !['hoje','quadro','painel','analise','faturamento'].includes(S.view)) return;
+     || ['INPUT','TEXTAREA','SELECT'].includes((document.activeElement||{}).tagName) || !['hoje','quadro','painel','analise','faturamento','capacity'].includes(S.view)) return;
   S._recarregando = true;
   try{ await carregarMes(); render(); }catch(e){} finally{ S._recarregando = false; }
 }
@@ -276,12 +278,14 @@ document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) recarre
 setInterval(recarregar, 120000);
 
 /* ---------- navegação ---------- */
-const VIEWS =['apresentacao','painel','analise','hoje','quadro','faturamento','sugestoes','equipe'];
-const TITULOS = { apresentacao:'Apresentação', painel:'Painel', analise:'Análise', hoje:'Hoje', quadro:'Quadro do mês', faturamento:'Faturamento × meta', sugestoes:'Sugestões', equipe:'Equipe' };
+const VIEWS =['apresentacao','painel','capacity','analise','hoje','quadro','faturamento','sugestoes','equipe'];
+const TITULOS = { apresentacao:'Apresentação', painel:'Painel', capacity:'Capacity360 › Tracking da frota', analise:'Análise', hoje:'Hoje', quadro:'Quadro do mês', faturamento:'Faturamento × meta', sugestoes:'Sugestões', equipe:'Equipe' };
 $$('.nav').forEach(b=> b.addEventListener('click', ()=> irPara(b.dataset.view)));
 function irPara(v){
   const cg = $('#carregando'); if(cg) cg.hidden = true;
-  if(!VIEWS.includes(v) || (v==='equipe' && !ehAdmin())) v = 'hoje';
+  if(!VIEWS.includes(v) || (v==='equipe' && !ehAdmin()) || (v==='capacity' && !(ehDono() && window.FR_capacity))) v = 'hoje';
+  document.body.classList.toggle('cp-on', v==='capacity');   // visual do Capacity360 só nessa tela
+  if(v!=='capacity') document.body.classList.remove('cp-trk');
   S.view = v; history.replaceState(null, '', '#'+v); if(v!=='apresentacao') lsSet('frt_view', v);
   $$('.nav').forEach(b=> b.classList.toggle('on', b.dataset.view===v));
   $$('.view').forEach(s=> s.classList.toggle('active', s.id==='view-'+v));
@@ -291,7 +295,7 @@ function irPara(v){
 }
 function render(){
   $('#top-titulo').textContent = TITULOS[S.view];
-  ({ apresentacao:renderApresentacao, painel:renderPainel, analise:renderAnalise, hoje:renderHoje, quadro:renderQuadro, faturamento:renderFaturamento, sugestoes:renderSugestoes, equipe:renderEquipe })[S.view]();
+  ({ apresentacao:renderApresentacao, painel:renderPainel, capacity:()=> window.FR_capacity.render(), analise:renderAnalise, hoje:renderHoje, quadro:renderQuadro, faturamento:renderFaturamento, sugestoes:renderSugestoes, equipe:renderEquipe })[S.view]();
 }
 
 // Aviso fixo no topo para quem entrar (pedido do Luiz, 24/11): dezembro aberto para planejar. Some ao fechar ou na data.
@@ -1801,6 +1805,8 @@ function tourFechar(silencio){
 $('#btn-tour').addEventListener('click', ()=> tourAbrir('botao'));
 
 /* ---------- partida ---------- */
+// o que a tela Capacity360 (capacity.js) usa daqui
+window.FR_int = { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, ehDono };
 window.FR = { sb, get email(){ return S.email; }, get nome(){ return (S.membro&&S.membro.nome) || S.email.split('@')[0]; }, view:()=>S.view, titulo:()=>TITULOS[S.view], irPara };
 aplicarTemaBotoes();
 sb.auth.getSession().then(({data})=>{ if(!data.session) telaLogin(); });
