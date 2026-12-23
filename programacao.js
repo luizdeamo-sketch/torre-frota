@@ -89,7 +89,7 @@ function criar(op){
   const valido = t => !!t && t.v===1 && Number.isFinite(t.rev) && Number.isFinite(t.seq) && t.par && lista(t.par.tipos) && lista(t.par.produtos) && t.cad && ['imp','cav','mot'].every(k=> t.cad[k] && typeof t.cad[k]==='object') && lista(t.dem) && lista(t.via)
     && t.dem.every(d=> d.id && d.cli && d.qtd>0 && !isNaN(min(d.ini))) && t.via.every(v=> v.id && t.dem.some(d=> d.id===v.dem) && ['ini','sai','che','fim'].every(k=> !isNaN(min(v[k]))) && lista(v.log));
   const novo = ()=>{ const h = iso(Math.ceil(min(op.agora())/60)*60), dia = n => mais(h.slice(0,10)+'T08:00', n*24), X0 = { v:1, rev:0, seq:4, par:PADRAO(), cad:{ imp:{}, cav:{}, mot:{} }, via:[],
-    dem:[['Cliente A (exemplo)','Etanol hidratado',180,'Cidade A','Cidade B',590,1],['Cliente B (exemplo)','Diesel S10',60,'Cidade C','Cidade D',320,1],['Cliente C (exemplo)','Etanol anidro',45,'Cidade A','Cidade E',1100,2]].map(([cli,prod,qtd,org,dest,km,n],i)=>({ id:'d'+(i+1), cli, prod, un:'m³', qtd, org, dest, km, ini:dia(n), lim:'', obs:'', ex:true, log:[{ h:op.agora(), q:'Demanda de exemplo' }] })) }; return X0; };
+    dem:[['Cliente A','Etanol hidratado',180,'Cidade A','Cidade B',590,1],['Cliente B','Diesel S10',60,'Cidade C','Cidade D',320,1],['Cliente C','Etanol anidro',45,'Cidade A','Cidade E',1100,2]].map(([cli,prod,qtd,org,dest,km,n],i)=>({ id:'d'+(i+1), cli, prod, un:'m³', qtd, org, dest, km, ini:dia(n), lim:'', obs:'', ex:true, log:[{ h:op.agora(), q:'Demanda de exemplo' }] })) }; return X0; };
   const le = ()=>{ let t = null; try{ t = JSON.parse(op.ler()||'null'); }catch(e){} return valido(t) ? t : null; };
   const guarda = n => { const txt = JSON.stringify(n); let ok = false; try{ op.escrever(txt); ok = op.ler()===txt; }catch(e){} if(!ok) nega('Não consegui gravar neste navegador. Nada foi mudado.'); X = n; };
   const dados = ()=>{ if(!X){ X = le(); if(!X){ let velho = null; try{ velho = op.ler(); }catch(e){} if(velho && op.copia) try{ op.copia(velho); }catch(e){} const n = novo(); if(velho) n.aviso = 'Não consegui ler o que estava guardado. Fiz uma cópia e comecei de novo.'; try{ guarda(n); }catch(e){ X = n; } } } return X; };
@@ -146,7 +146,7 @@ function criar(op){
   function conjuntos(d){
     return [...C('cav').values()].filter(c=> c.imp && c.mot && item('imp',c.imp) && item('mot',c.mot) && !c.fora).map(c=>{ const i = item('imp',c.imp), v = ensaio(d,{ imp:c.imp, cav:c.id, mot:c.mot, qtd:qtdPara(d,i) }), r = ['imp','cav','mot'].map(k=> confere(k, v[k], v));
       const trava = r.flatMap((q,j)=> q.trava.map(t=> ['carreta','cavalo','motorista'][j]+': '+t)), aviso = r.flatMap((q,j)=> q.aviso.map(t=> ['carreta','cavalo','motorista'][j]+': '+t)), cap = capDe(i); return { cav:c.id, imp:c.imp, mot:c.mot, cap, leva:v.qtd, sobra:cap ? cap-v.qtd : null, trava, aviso, n:trava.length?1:0 }; })
-      .sort((a,b)=> a.n-b.n || (op.ordem ? op.ordem(a.cav,d)-op.ordem(b.cav,d) : 0) || (a.sobra??1e9)-(b.sobra??1e9) || a.aviso.length-b.aviso.length || a.cav.localeCompare(b.cav));
+      .sort((a,b)=> a.n-b.n || !a.cap-!b.cap || (op.ordem ? op.ordem(a.cav,d)-op.ordem(b.cav,d) : 0) || (a.sobra??1e9)-(b.sobra??1e9) || a.aviso.length-b.aviso.length || a.cav.localeCompare(b.cav));
   }
   // as opções de uma peça para a viagem. par = a que já anda junto com o que está escolhido
   function opcoes(k, v){

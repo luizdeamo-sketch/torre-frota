@@ -48,16 +48,18 @@ async function carregar(fim, nd, mes=''){
   C.dias = new Map(); dias.flat().forEach(r=> C.dias.set(r.placa+'|'+r.dia, r));
   C.ini0 = ini; C.fim = fim; C.n = nd; C.mes = mes; C.em = Date.now();
   C.cte = new Map(); cte.sort((a,b)=> a.emissao<b.emissao?-1:a.emissao>b.emissao?1:a.id-b.id).forEach(f=>{ if(!C.cte.has(f.placa)) C.cte.set(f.placa,[]); C.cte.get(f.placa).push(f); });
-  const por = {}, frota = new Set(S.veic.map(x=>x.placa));
+  const por = {}, frota = new Set(ativos().map(x=>x.placa));
   cte.forEach(f=>{ if(atual && f.emissao<d30) return; const m = sem(f.motorista).trim(); if(m && frota.has(f.placa)) (por[m] = por[m] || new Set()).add(f.placa); });
   const l = Object.values(por); C.mot = l.length ? { n:l.length, varios:l.filter(s=> s.size>1).length } : null;
   return true;
 }
+// frota ativa de hoje: S.veic segue o mês aberto no Quadro e pode trazer placa que já saiu
+const ativos = ()=> (S.veicTodos||S.veic).filter(x=> x.ativo!==false);
 const stC = (p,d)=>{ const r = C.dias.get(p+'|'+d); return r && r.status ? S.status[r.status] || null : null; };
 const gC = (p,d)=>{ const s = stC(p,d); return s ? GRUPO_DE[s.grupo] : 'vazio'; };
 const janela = ()=> Array.from({length:C.n}, (_,i)=> somaDias(C.fim, i-C.n+1)).filter(d=> d>=INICIO);
 // dia de referência: o último com mais da metade da frota lançada (de manhã, hoje ainda está em branco)
-function refC(ds){ return ds.slice().reverse().find(d=> S.veic.filter(x=> stC(x.placa,d)).length > S.veic.length/2) || ds[ds.length-1]; }
+function refC(ds){ return ds.slice().reverse().find(d=> ativos().filter(x=> stC(x.placa,d)).length > ativos().length/2) || ds[ds.length-1]; }
 // conjunto ainda sem status no dia: vale o último lançado (até 2 dias antes), para a parada não sumir do alerta por atraso no lançamento
 const refP = (p,d)=> [d, somaDias(d,-1), somaDias(d,-2)].find(x=> stC(p,x)) || d;
 const metaDia = (x,d)=> metaDe(d.slice(0,7), x.grid)/diasDoMes(d.slice(0,7));
@@ -77,7 +79,7 @@ function alertas(veic, d0){
 /* ---------- tela ---------- */
 async function render(){
   const v = $('#view-capacity'); if(!v || !FI.ehDono()) return;
-  if(!S.veic.length){ v.innerHTML = '<div class="card empty">Sem conjuntos para mostrar.</div>'; return; }
+  if(!ativos().length){ v.innerHTML = '<div class="card empty">Sem conjuntos para mostrar.</div>'; return; }
   const [fim, nd, mes] = alvo(), local = !!V && (C.modo==='hora' || C.modo==='montar');       // o exemplo não depende da rede
   if(!V && (C.modo==='hora' || C.modo==='montar')) C.modo = 'tracking';
   if(!local && (C.fim!==fim || C.n!==nd || Date.now()-C.em > 110000)){ if(!C.fim) v.innerHTML = '<div class="card carregando" role="status"><span class="carr-gira" aria-hidden="true"></span><div><b>Carregando o Tracking…</b><div class="sub">Buscando os dias de cada conjunto.</div></div></div>'; if(!await ir(fim, nd, mes)) return; }
@@ -101,7 +103,7 @@ async function ir(fim, n=C.n, mes=''){
     return false; }
 }
 const gridNome = g => (S.grids[g]||{}).nome || g || 'Sem equipe';
-const progDe = g => [...new Set(S.veic.filter(x=> x.grid===g).map(x=> x.programador).filter(Boolean))].sort().join(', ');
+const progDe = g => [...new Set(ativos().filter(x=> x.grid===g).map(x=> x.programador).filter(Boolean))].sort().join(', ');
 const gridsDe = l => { const u = [...new Set(l.map(x=>x.grid))]; return Object.keys(S.grids).filter(g=> u.includes(g)).concat(u.filter(g=> !S.grids[g])); };
 
 // uma cor por família, em tom suave: rodando é só um fio claro (é o normal) e a cor fica para o que está parado.
@@ -141,7 +143,7 @@ async function periodo(a, z, mexeu){
 // Conceito do Tracking (vem da escala de tripulantes): em cima o que está descoberto, embaixo quem pode cobrir.
 // Pode cobrir = motorista do mesmo grid cujo conjunto está parado sem cota ou na oficina no dia. É hipótese: a folga dele pode não ter sido lançada.
 function quemCobre(x, d0){
-  return S.veic.filter(y=> y.placa!==x.placa && y.grid===x.grid && !semMot(y)).map(y=>{ const d = refP(y.placa,d0), s = stC(y.placa,d); if(!s) return null;
+  return ativos().filter(y=> y.placa!==x.placa && y.grid===x.grid && !semMot(y)).map(y=>{ const d = refP(y.placa,d0), s = stC(y.placa,d); if(!s) return null;
       const cota = s.codigo==='D|SCOTA', of = GRUPO_DE[s.grupo]==='manut'; if(!cota && !of) return null;
       return { y, cota, s, n:seguidos(y.placa, d, t=> !!t && (cota ? t.codigo==='D|SCOTA' : GRUPO_DE[t.grupo]==='manut')).dias.length }; }).filter(Boolean)
     .sort((a,b)=> b.cota-a.cota || b.n-a.n || a.y.placa.localeCompare(b.y.placa));
@@ -150,7 +152,7 @@ function quemCobre(x, d0){
 function telaTracking(v){
   fechaCartao();
   const ds = janela(), n = ds.length, hoje = hojeISO(), d0 = C.dia && ds.includes(C.dia) ? C.dia : refC(ds.filter(d=> d<=hoje).length ? ds.filter(d=> d<=hoje) : ds), q = sem(C.busca), z = ZOOM[zoomI()];
-  const base = S.veic.filter(x=> (!C.grid || x.grid===C.grid) && (!C.op || x.operacao===C.op) && (!q || sem([x.placa,x.carreta1,x.carreta2,x.motorista].join(' ')).includes(q)));
+  const base = ativos().filter(x=> (!C.grid || x.grid===C.grid) && (!C.op || x.operacao===C.op) && (!q || sem([x.placa,x.carreta1,x.carreta2,x.motorista].join(' ')).includes(q)));
   const al = alertas(base, d0), conta = k => base.filter(x=> gC(x.placa,d0)===k).length, T = base.length, rod = conta('rodando'), lanc = T - conta('vazio');
   const doAlerta = p => al.find(a=> a.m.has(p)), ordt = ORDT[UI.ordt] ? UI.ordt : 'valor';
   const topo = base.filter(x=> C.al ? al.find(a=>a.k===C.al).m.has(x.placa) : doAlerta(x.placa)).map(x=>{ const a = doAlerta(x.placa); return { x, i:a.m.get(x.placa) }; })
@@ -162,7 +164,7 @@ function telaTracking(v){
   const lista = base.filter(x=> (!C.st || gC(x.placa,d0)===C.st) && (!C.prg || comV(x.placa))).sort((a,b)=> (ord==='motorista' ? txt(a.motorista,b.motorista) : ord==='grid' ? txt(a.grid,b.grid) : ord==='parado' ? (usoDe.get(a.placa)??2)-(usoDe.get(b.placa)??2) : 0) || a.placa.localeCompare(b.placa));
   const mes = d => new Date(d+'T12:00').toLocaleDateString('pt-BR',{ month:'short' }).replace('.',''), larg = Math.max((v.clientWidth-(innerWidth<=640?132:300))/n*Math.max(1,z), (innerWidth<=640?46:60)*z);
   const SEM3 = ['dom','seg','ter','qua','qui','sex','sáb'];
-  const cob = C.cob && topo.find(t=> t.x.placa===C.cob) ? S.veic.find(x=> x.placa===C.cob) : null, cobre = cob ? quemCobre(cob, d0) : []; if(!cob) C.cob = '';
+  const cob = C.cob && topo.find(t=> t.x.placa===C.cob) ? ativos().find(x=> x.placa===C.cob) : null, cobre = cob ? quemCobre(cob, d0) : []; if(!cob) C.cob = '';
   const ativo = ALERTAS.filter(a=> !C.al || a.k===C.al), valeA = (a,p,d)=>{ for(let i=0, x=d; i<a.min(); i++, x=somaDias(x,-1)) if(!a.ok(stC(p,x))) return false; return true; };
   // em cima, quantos descobertos em cada dia; embaixo, quantos parados. Os dois obedecem aos filtros da tela.
   const contT = new Map(ds.filter(d=> d<=hoje).map(d=> [d, { p: d===d0 ? topo.length : base.filter(x=> ativo.some(a=> valeA(a,x.placa,d))).length, l:1 }]));
@@ -171,10 +173,10 @@ function telaTracking(v){
   const eixo = (nome, cont, oque) => `<div class="cp-r cp-eixo ct"><div class="cp-n">${nome}</div><div class="cp-l">${ds.map((d,i)=>{ const c = cont.get(d), dia1 = i===0||d.slice(8)==='01', mostra = larg>=20 || dia1 || dow(d)===1;
       return `<button type="button" class="cp-d ${ehFolgaCal(d)?'fds':''} ${d===d0?'sel':''} ${d===hoje?'hoje':''}" data-cd="${d}" title="${esc(fDia(d))}${c&&c.l?`: ${oque(c)}`:''}. Clique para ver a frota neste dia">${mostra?`<b>${larg>=44?dm(d):+d.slice(8)}</b><small>${larg>=44?SEM3[dow(d)]:dia1?mes(d):SEM1[dow(d)]}</small>`:''}${c&&c.l&&larg>=20?`<em>${c.p}</em>`:''}</button>`; }).join('')}</div></div>`;
   const fundo = `<div class="cp-fundo" aria-hidden="true">${ds.map(d=>`<i class="${ehFolgaCal(d)?'fds':''}"></i>`).join('')}${pos!=null?`<b class="cp-agora" style="left:${pos}%"></b>`:''}</div>`;
-  const linha = (x, selos, cl) => { const f = faltaCad(x); return `<div class="cp-r ${cl||''} ${comV(x.placa)?'temv':''}"><div class="cp-n">${f.length?`<i class="cp-av" title="Falta no cadastro: ${esc(f.join(', '))}">⚠</i>`:''}<button type="button" class="cp-nm" data-cf="${esc(x.placa)}" title="Ver o resumo do conjunto no período"><b>${esc(x.placa)}</b><span>${esc(semMot(x)?'motorista não cadastrado':x.motorista)}</span></button>${selos}</div><div class="cp-l">${barras(x.placa, ds, hoje, doAlerta(x.placa) ? refP(x.placa,d0) : '', larg>=70)}${comV(x.placa)?PG.faixas(vj.get(x.placa), ds):''}</div></div>`; };
+  const linha = (x, selos, cl) => { const f = faltaCad(x); return `<div class="cp-r ${cl||''} ${comV(x.placa)?'temv':''}"><div class="cp-n">${f.length?`<i class="cp-av" title="Falta no cadastro: ${esc(f.join(', '))}">⚠</i>`:''}<button type="button" class="cp-nm" data-cf="${esc(x.placa)}" title="Ver o resumo do conjunto no período"><b>${esc(x.placa)}</b><span>${esc(semMot(x)?'motorista não cadastrado':x.motorista)}</span></button>${selos}</div><div class="cp-l">${barras(x.placa, ds, hoje, doAlerta(x.placa) ? refP(x.placa,d0) : '', larg>=70)}${comV(x.placa)?PG.faixas(vj.get(x.placa), ds, larg):''}</div></div>`; };
   // cavalo cadastrado só na Programação: a linha tem apenas a viagem
-  const extra = PG && !C.st && !C.grid && !C.op ? PG.soAqui(vj).filter(p=> comV(p) && (!q || sem(p).includes(q))).map(p=>`<div class="cp-r temv"><div class="cp-n"><div class="cp-nm"><b>${esc(p)}</b><span>só na Programação</span></div></div><div class="cp-l">${PG.faixas(vj.get(p), ds)}</div></div>`).join('') : '';
-  const ops = [...new Set(S.veic.map(x=> x.operacao).filter(Boolean))].sort((a,b)=> a.localeCompare(b)), opc = (l, s)=> l.map(([k,t])=>`<option value="${esc(k)}" ${k===s?'selected':''}>${esc(t)}</option>`).join('');
+  const extra = PG && !C.st && !C.grid && !C.op ? PG.soAqui(vj).filter(p=> comV(p) && (!q || sem(p).includes(q))).map(p=>`<div class="cp-r temv"><div class="cp-n"><div class="cp-nm"><b>${esc(p)}</b><span>só na Programação</span></div></div><div class="cp-l">${PG.faixas(vj.get(p), ds, larg)}</div></div>`).join('') : '';
+  const ops = [...new Set(ativos().map(x=> x.operacao).filter(Boolean))].sort((a,b)=> a.localeCompare(b)), opc = (l, s)=> l.map(([k,t])=>`<option value="${esc(k)}" ${k===s?'selected':''}>${esc(t)}</option>`).join('');
   const semM = topo.filter(t=> { const q = stC(t.x.placa, refP(t.x.placa,d0)); return q && q.codigo==='I|SEM MOTORISTA'; }).length, fer = topo.filter(t=> { const q = stC(t.x.placa, refP(t.x.placa,d0)); return q && q.codigo==='I|FERIAS'; }).length;
   const resumo = C.al==='falta' ? `${semM} sem motorista · ${fer} de férias · ${topo.length-semM-fer} de folga` : 'meta do dia × dias seguidos parados';
   const rolagem = $$('.cp-pn:not(.cp-hr) .cp-rola', v).map(e=> [e.scrollTop, e.scrollLeft]);
@@ -261,7 +263,7 @@ const rota = f => [f.coleta, f.entrega].filter(Boolean).join(' → ') || 'rota n
 const diasDe = (a,z)=>{ const l = []; for(let d=a; d<=z; d=somaDias(d,1)) l.push(d); return l; };
 const metaPar = (x,l)=> l.filter(d=> d<=hojeISO()).reduce((t,d)=> t+metaDia(x,d), 0);
 function cartaoHTML(p,a,z){
-  const x = S.veic.find(y=> y.placa===p); if(!x) return ''; const l = diasDe(a,z), k = chaveB(p,a), g = gC(p,a), s = stC(p,a), vi = viagens(p,a,z), fat = vi.reduce((t,f)=> t+(+f.valor||0), 0);
+  const x = ativos().find(y=> y.placa===p); if(!x) return ''; const l = diasDe(a,z), k = chaveB(p,a), g = gC(p,a), s = stC(p,a), vi = viagens(p,a,z), fat = vi.reduce((t,f)=> t+(+f.valor||0), 0);
   let de = a; while(k!=='vazio' && somaDias(de,-1)>=C.ini0 && chaveB(p,somaDias(de,-1))===k) de = somaDias(de,-1);   // o trecho pode ter começado antes do período da tela
   const obs = l.map(d=> C.dias.get(p+'|'+d)).filter(r=> r && r.obs).reverse(), ult = l.map(d=> C.dias.get(p+'|'+d)).filter(r=> r && r.status && r.atualizado_em).sort((m,n)=> m.atualizado_em<n.atualizado_em?1:-1)[0];
   const tot = entre(de,z), por = {}; if(g==='rodando') l.forEach(d=>{ const n = stC(p,d).nome; por[n] = (por[n]||0)+1; });
@@ -642,7 +644,7 @@ const nomeSt = c => (S.status[c]||{}).nome || c || 'limpo';
 const histL = (l, comPlaca)=> l.length ? `<div class="tbl-wrap cp-alt"><table class="cp-tb"><thead><tr><th>Quando</th>${comPlaca?'<th>Conjunto</th>':''}<th>Dia</th><th>Mudança</th><th>Quem</th></tr></thead><tbody>${l.map(h=>`<tr><td>${quando(h.em)}</td>${comPlaca?`<td><b>${esc(h.placa)}</b></td>`:''}<td>${dm(h.dia)}</td><td>${h.de?`<span class="sub">${esc(nomeSt(h.de))} →</span> `:''}${esc(nomeSt(h.para))}</td><td>${esc(quem(h.por))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sub">Nenhuma mudança registrada.</p>';
 async function lerHist(alvo, f, comPlaca){ let r; try{ r = await f(); }catch(e){ r = { error:e }; } if(!alvo.isConnected) return; alvo.innerHTML = r.error ? '<p class="sub">Não consegui buscar o histórico. Feche e tente de novo.</p>' : histL(r.data||[], comPlaca); }
 function modalDias(p, a, z){
-  const x = S.veic.find(y=>y.placa===p); if(!x) return; const l = diasDe(a,z), vi = viagens(p,a,z);
+  const x = ativos().find(y=>y.placa===p); if(!x) return; const l = diasDe(a,z), vi = viagens(p,a,z);
   abrirModal(topoM(`<span class="mono">${esc(p)}</span>`, `${esc(semMot(x)?'sem motorista no cadastro':x.motorista)} · ${esc(gridNome(x.grid))} · ${esc(fDia(a))}${a!==z?' a '+esc(fDia(z)):''}`)+`
     <div class="modal-b"><div class="cp-pills" role="tablist">${[['dias','Dias'],['cte','Viagens ('+vi.length+')'],['hist','Histórico']].map(([k,t],i)=>`<button type="button" class="cp-pill ${i?'':'on'}" role="tab" aria-selected="${!i}" data-aba="${k}">${t}</button>`).join('')}</div>
       <div data-p="dias"><div class="tr-dias">${l.map(d=>{ const s = stC(p,d), r = C.dias.get(p+'|'+d); return `<button type="button" class="tr-dia" data-d="${d}" ${podeEscrever()?'':'disabled'} title="Mudar o status deste dia"><span class="mono">${dm(d)}</span><span class="dot" style="background:${s?corDe(s):'transparent'}"></span><b>${esc(s?s.nome:'Sem lançamento')}</b>${r&&r.obs?`<span class="sub">${esc(r.obs)}</span>`:''}</button>`; }).join('')}</div>${podeEscrever()?'<p class="sub">Clique num dia para mudar o status ou a observação. Vale para toda a Torre.</p>':''}</div>
@@ -660,7 +662,7 @@ function editaDia(p, d){
 }
 // clicar no nome: o que o conjunto fez no período da tela
 function modalResumo(p){
-  const x = S.veic.find(y=> y.placa===p); if(!x) return; const ds = janela(), hoje = hojeISO(), pas = ds.filter(d=> d<=hoje), vi = viagens(p, ds[0], ds[ds.length-1]), fat = vi.reduce((t,f)=> t+(+f.valor||0), 0);
+  const x = ativos().find(y=> y.placa===p); if(!x) return; const ds = janela(), hoje = hojeISO(), pas = ds.filter(d=> d<=hoje), vi = viagens(p, ds[0], ds[ds.length-1]), fat = vi.reduce((t,f)=> t+(+f.valor||0), 0);
   const por = {}; let rod = 0, par = [], lan = 0; pas.forEach(d=>{ const s = stC(p,d); if(!s) return; lan++; if(gC(p,d)==='rodando') rod++; else par.push(d); const o = por[s.codigo] = por[s.codigo] || { s, l:[] }; o.l.push(d); });
   const tr = trechos(p, ds, hoje).filter(t=> t.g!=='vazio').reverse(), f = faltaCad(x);
   abrirModal(topoM(`<span class="mono">${esc(p)}</span> · ${esc(semMot(x)?'motorista não cadastrado':x.motorista)}`, `${esc(gridNome(x.grid))}${x.operacao?' · '+esc(x.operacao):''} · período de ${dm(ds[0])} a ${dm(ds[ds.length-1])}`)+`
@@ -675,12 +677,12 @@ function modalResumo(p){
 function modalEquipes(){
   uso('equipes'); const u = (cs,k)=> [...new Set(cs.map(x=> x[k]).filter(Boolean))].sort().join(', ')||'–';
   abrirModal(topoM('Equipes da frota', 'O país é só o nome da equipe, não o lugar onde ela roda')+`<div class="modal-b"><p>Cada equipe é um grupo de conjuntos com o seu programador e a sua meta. Na planilha, a equipe aparece como "grid". Quem cobre um conjunto parado é procurado dentro da mesma equipe.</p>
-    <div class="tbl-wrap"><table class="cp-tb"><thead><tr><th>Equipe</th><th>Programador</th><th class="n">Conjuntos</th><th class="n">Motoristas</th><th>Operações</th><th class="n">Meta do mês por conjunto</th></tr></thead><tbody>${gridsDe(S.veic).map(g=>{ const cs = S.veic.filter(x=> x.grid===g);
+    <div class="tbl-wrap"><table class="cp-tb"><thead><tr><th>Equipe</th><th>Programador</th><th class="n">Conjuntos</th><th class="n">Motoristas</th><th>Operações</th><th class="n">Meta do mês por conjunto</th></tr></thead><tbody>${gridsDe(ativos()).map(g=>{ const cs = ativos().filter(x=> x.grid===g);
       return `<tr><td><button type="button" class="cp-gd" data-eq="${esc(g)}" title="Ver a equipe">${esc(gridNome(g))}</button></td><td>${esc(progDe(g)||'–')}</td><td class="n">${cs.length}</td><td class="n">${new Set(cs.filter(x=> !semMot(x)).map(x=> sem(x.motorista).trim())).size}</td><td>${esc(u(cs,'operacao'))}</td><td class="n">${fR(metaDe(hojeISO().slice(0,7), g))}</td></tr>`; }).join('')}</tbody></table></div></div>
     <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button></div>`, bg=> $$('[data-eq]', bg).forEach(b=> b.addEventListener('click', ()=>{ const g = b.dataset.eq; fecharModal(); modalGrid(g); })));
 }
 function modalGrid(g){
-  const cs = S.veic.filter(x=> x.grid===g), hoje = hojeISO(), ps = janela().filter(d=> d<=hoje), d0 = refC(ps.length?ps:janela()), u = k => [...new Set(cs.map(x=> x[k]).filter(Boolean))].sort().join(', ')||'–';
+  const cs = ativos().filter(x=> x.grid===g), hoje = hojeISO(), ps = janela().filter(d=> d<=hoje), d0 = refC(ps.length?ps:janela()), u = k => [...new Set(cs.map(x=> x[k]).filter(Boolean))].sort().join(', ')||'–';
   let r = 0, l = 0; cs.forEach(x=> ps.forEach(d=>{ const y = gC(x.placa,d); if(y!=='vazio'){ l++; if(y==='rodando') r++; } }));
   const nomes = new Set(cs.filter(x=> !semMot(x)).map(x=> sem(x.motorista).trim()));
   abrirModal(topoM('Equipe '+esc(gridNome(g)), 'Situação em '+esc(fDia(d0)))+`<div class="modal-b"><div class="kv"><div><small>Conjuntos</small><b>${cs.length}</b></div><div><small>Motoristas</small><b>${nomes.size}</b></div><div><small>Rodando no período</small><b>${fP(l?r/l:null)}</b></div><div><small>Meta do mês por conjunto</small><b>${fR(metaDe(d0.slice(0,7), g))}</b></div></div>
@@ -698,7 +700,7 @@ function premissas(){ try{ const p = JSON.parse(lsGet(chaveP(),'')); return { fo
 // 30 dias por ano de férias = 2,5 por mês; nos outros 27,5 dias, 2 folgas a cada 7
 const PRE_2x7 = { folga:7.9, ferias:2.5, reservaPct:0 };
 function porGrid(ds){
-  return gridsDe(S.veic).map(g=>{ const cs = S.veic.filter(x=> x.grid===g), nomes = new Set(cs.map(x=> sem(x.motorista).trim()).filter(m=> m && m!=='#n/a'));
+  return gridsDe(ativos()).map(g=>{ const cs = ativos().filter(x=> x.grid===g), nomes = new Set(cs.map(x=> sem(x.motorista).trim()).filter(m=> m && m!=='#n/a'));
     const o = { grid:g, conj:cs.length, motoristas:nomes.size, janela:ds.length, lancados:0, rodando:0, folga:0, h36:0, ferias:0, semMotorista:0, valor:0 };
     cs.forEach(x=> ds.forEach(d=>{ const s = stC(x.placa,d); if(!s) return; o.lancados++; const gr = GRUPO_DE[s.grupo];
       if(gr==='rodando') o.rodando++; else if(s.codigo==='D|36H') o.h36++; else if(gr==='motorista'){ o.valor += metaDia(x,d); if(s.codigo==='I|FOLGA') o.folga++; else if(s.codigo==='I|FERIAS') o.ferias++; else o.semMotorista++; } }));
