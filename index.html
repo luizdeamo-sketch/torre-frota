@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="app-build" content="202612221528">
+<meta name="app-build" content="202612231143">
 <title>Torre de Controle - Transpanorama</title>
 <link rel="icon" href="favicon.png" type="image/png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -567,6 +567,8 @@ body.rl-aberto{overflow:hidden}
     <button type="button" class="nav" data-view="apresentacao"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H4zM8 20h8M12 16v4"/></svg><span>Apresentação</span></button>
     <button type="button" class="nav" data-view="painel"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg><span>Painel</span></button>
     <button type="button" class="nav" data-view="capacity" data-dono hidden><svg viewBox="0 0 24 24"><path d="M3 6h9M3 12h14M3 18h6M16 6h5M20 12h1M13 18h8"/></svg><span>Tracking da frota 🔒</span></button>
+    <button type="button" class="nav" data-view="capacity" data-modo="prog" data-dono hidden><svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg><span>Programação 🔒</span></button>
+    <button type="button" class="nav" data-view="capacity" data-modo="cad" data-dono hidden><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Cadastros 🔒</span></button>
     <button type="button" class="nav" data-view="capacity" data-modo="param" data-dono hidden><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg><span>Parâmetros 🔒</span></button>
     <button type="button" class="nav" data-view="analise" hidden><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 12.5l2-2.5 2 1.5 2.5-3.5"/></svg><span>Análise</span></button>
     <button type="button" class="nav" data-view="hoje"><svg viewBox="0 0 24 24"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>Hoje</span></button>
@@ -604,9 +606,11 @@ body.rl-aberto{overflow:hidden}
 <div id="modal-root"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=202612221528"></script>
-<script src="viagens.js?v=202612221528"></script>
-<script src="capacity.js?v=202612221528"></script>
-<script src="acompanhante.js?v=202612221528"></script>
+<script src="app.js?v=202612231143"></script>
+<script src="viagens.js?v=202612231143"></script>
+<script src="programacao.js?v=202612231143"></script>
+<script src="capacity.js?v=202612231143"></script>
+<script src="progtela.js?v=202612231143"></script>
+<script src="acompanhante.js?v=202612231143"></script>
 </body>
 </html>

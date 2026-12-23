@@ -193,14 +193,15 @@ async function buscarTudo(q){ const PAG = 1000; let pag = 0, todos = [];
 async function carregarBase(){
   try{
     const [st, gr, me, ve, pr] = await Promise.all([ sb.from('frt_status').select('*').order('ordem'), sb.from('frt_grids').select('*').order('ordem'), sb.from('frt_metas').select('*'),
-      buscarTudo(()=> sb.from('frt_veiculos').select('*').eq('ativo', true).order('placa')), sb.from('frt_programadores').select('*').order('nome') ]);
+      buscarTudo(()=> sb.from('frt_veiculos').select('*').order('placa')), sb.from('frt_programadores').select('*').order('nome') ]);
     S.status = {}; (st.data||[]).forEach(s=> S.status[s.codigo] = s);
     S.grids = {}; (gr.data||[]).forEach(g=> S.grids[g.grid] = g);
     S.metas = {}; (me.data||[]).forEach(m=> S.metas[m.competencia.slice(0,7)+'|'+m.grid] = Number(m.meta_veiculo));
     // pedido do Marcos (11/12): cada programador vê só o seu grid (os conjuntos dele); gestor e leitura veem tudo
     const so = S.membro && S.membro.papel==='programador' && S.membro.programador ? S.membro.programador : '';
-    S.veic = so ? ve.filter(x=> x.programador===so) : ve; S.progs = (pr.data||[]).map(p=>p.nome).filter(n=> !so || n===so);
-    S.soPlacas = so ? new Set(S.veic.map(x=> x.placa)) : null;
+    S.veicTodos = so ? ve.filter(x=> x.programador===so) : ve; S.veic = S.veicTodos.filter(x=> x.ativo);   // a frota do mês sai em carregarMes
+    S.progs = (pr.data||[]).map(p=>p.nome).filter(n=> !so || n===so);
+    S.soPlacas = so ? new Set(S.veicTodos.map(x=> x.placa)) : null;
     // Conselho/dev (24/11): o mês só existia se tivesse meta no banco, e na virada (01/12) a Hoje travava em 30/11.
     // Agora o mês de hoje e o seguinte (para deixar planejado) sempre aparecem, e a torre abre sempre no mês e no dia de hoje.
     const mh = hojeISO().slice(0,7), prox = somaDias(diaDoMes(mh, diasDoMes(mh)), 1).slice(0,7);
@@ -209,6 +210,21 @@ async function carregarBase(){
     await carregarMes();
   }catch(e){ toast('Não consegui carregar os dados: '+(e.message||e)); }
 }
+// 23/12: cada mês tem a sua frota. Antes a de hoje valia para todos: novembro escondia as 8 placas que saíram depois e cobrava
+// meta cheia de 9 que ainda nem existiam. Mês passado = quem teve dia lançado nele; mês aberto = os ativos e quem rodou nele.
+function frotaDoMes(mes, dias){
+  const com = new Set(); dias.forEach(d=>{ if(d.status && d.dia.slice(0,7)===mes) com.add(d.placa); });
+  const passado = mes < hojeISO().slice(0,7) && com.size > 0;
+  return (S.veicTodos||[]).filter(x=> com.has(x.placa) || (x.ativo && !passado));
+}
+// troca de cavalo: a planilha passa o histórico para a placa nova; o CT-e da antiga conta na nova, se a antiga não está no mês
+function placaNaFrota(placa, frota){
+  if(frota.has(placa)) return placa;
+  const v = (S.veicTodos||[]).find(x=> x.placa===placa), n = v && v.substituida_por;
+  return n && frota.has(n) ? n : placa;
+}
+// até que dia do mês o conjunto tem meta: o fim do mês, ou o último dia lançado se ele saiu da frota
+function ultimoDiaDe(x, n, temDia){ if(x.ativo) return n; for(let d=n; d>=1; d--) if(temDia(d)) return d; return n; }
 async function carregarMes(){
   const ini = diaDoMes(S.mes, 1), fim = diaDoMes(S.mes, diasDoMes(S.mes));
   const ant = somaDias(ini, -7);   // a semana anterior entra para contar "há N dias no status" no começo do mês
@@ -217,6 +233,7 @@ async function carregarMes(){
     buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,valor,importado_em,importado_por,emissao').eq('competencia', ini).order('id')),
     buscarTudo(()=> sb.from('frt_justificativas').select('*').eq('competencia', ini).order('placa')) ]);
   S.dias = new Map(); dias.forEach(d=> S.dias.set(d.placa+'|'+d.dia, d));
+  S.veic = frotaDoMes(S.mes, dias);
   S.just = {}; just.forEach(j=> S.just[j.placa] = j);
   S.fatImportado = fat.reduce((a,f)=> f.importado_em && (!a || f.importado_em > a) ? f.importado_em : a, null);
   S.fatImportadoPor = (fat.find(f=> f.importado_em===S.fatImportado) || {}).importado_por || '';
@@ -231,7 +248,8 @@ async function carregarMes(){
   S.fat = {}; S.fatLinhas = fat.length; const placas = new Set(S.veic.map(v=>v.placa)); S.fatFora = 0;
   S.fatDia = {}; S.cacheMes = {};
   S.foraPlacas = {};
-  if(S.soPlacas){ const so = fat.filter(f=> S.soPlacas.has(f.placa)); fat.length = 0; fat.push(...so); }   // programador: só o faturamento do grid dele
+  if(S.soPlacas){ const so = fat.filter(f=> S.soPlacas.has(f.placa)); fat.length = 0; fat.push(...so); S.fatLinhas = fat.length; }   // programador: só o faturamento do grid dele
+  fat.forEach(f=>{ f.placa = placaNaFrota(f.placa, placas); });
   fat.forEach(f=>{ S.fat[f.placa] = (S.fat[f.placa]||0) + Number(f.valor||0); if(!placas.has(f.placa)){ S.fatFora += Number(f.valor||0); S.foraPlacas[f.placa] = (S.foraPlacas[f.placa]||0) + Number(f.valor||0); } if(f.emissao) S.fatDia[f.emissao] = (S.fatDia[f.emissao]||0) + Number(f.valor||0); });
 }
 const reg = (placa, dia) => S.dias.get(placa+'|'+dia);
@@ -244,7 +262,7 @@ function diasNoStatus(placa, dia){
 }
 function filtrados(dia){
   const F = S.f, q = sem(F.busca);
-  return S.veic.filter(v=> (!F.prog || v.programador===F.prog) && (!F.grid || v.grid===F.grid) && (!F.op || v.operacao===F.op)
+  return S.veic.filter(v=> (v.ativo || S.view==='quadro' || reg(v.placa, dia)) && (!F.prog || v.programador===F.prog) && (!F.grid || v.grid===F.grid) && (!F.op || v.operacao===F.op)
     && (!q || sem([v.placa, v.carreta1, v.carreta2, v.motorista, v.obs].join(' ')).includes(q))
     && (!F.res || grupoDe(v.placa, F.res.dia)===F.res.g || (F.res.g==='disp' && stDe(v.placa, F.res.dia) && stDe(v.placa, F.res.dia).disponivel))
     && (!F.chip || (F.chip==='disp' ? (stDe(v.placa, dia)||{}).disponivel : grupoDe(v.placa, dia)===F.chip)));
@@ -442,6 +460,7 @@ function abrirFicha(placa){
         <div><small>Grid</small><b>${esc((S.grids[v.grid]||{}).nome||v.grid||'–')}</b></div><div><small>Meta base do mês</small><b class="mono">${fR(meta)}</b></div></div></div>
       ${opHTML(v)}
       ${S.just[placa]?`<div class="sg-resp"><b>Justificativa do mês:</b> ${esc(S.just[placa].texto)}</div>`:''}
+      ${(()=>{ const a = (S.veicTodos||[]).filter(x=> x.substituida_por===v.placa).map(x=> x.placa); return a.length ? `<div class="sub">Entrou no lugar de <b class="mono">${esc(a.join(', '))}</b> (mesmas carretas): o faturamento da placa antiga no mês da troca conta aqui.</div>` : ''; })()}
       ${v.obs?`<div class="sub">Observação fixa da planilha: ${esc(v.obs)}</div>`:''}
     </div>
     <div class="modal-f"><button class="btn" type="button" data-close>Fechar</button></div>`, bg=>{
@@ -596,7 +615,7 @@ function renderHoje(){
 async function cobrancaDia(dia){
   if(!S._membros || Date.now() - S._membrosEm > 60000){ const { data } = await sb.from('frt_membros').select('email,nome,papel,programador,ativo'); S._membros = data || []; S._membrosEm = Date.now(); }
   const box = $('#h-cob'); if(!box || S.view!=='hoje' || S.dia!==dia) return;
-  const itens = S.progs.map(p=>{ const cs = S.veic.filter(x=> x.programador===p), vaz = cs.filter(x=> grupoDe(x.placa, dia)==='vazio');
+  const itens = S.progs.map(p=>{ const cs = S.veic.filter(x=> x.programador===p && (x.ativo || reg(x.placa, dia))), vaz = cs.filter(x=> grupoDe(x.placa, dia)==='vazio');
     const sis = cs.filter(x=> noSistema(reg(x.placa, dia))).length, quem = S._membros.filter(m=> m.ativo && m.papel==='programador' && m.programador===p);
     return { p, cs, vaz, sis, quem }; });
   const falta = itens.reduce((a,i)=> a + i.vaz.length, 0);
@@ -780,29 +799,30 @@ const nomeMes = m => new Date(m+'-15T12:00').toLocaleDateString('pt-BR',{ month:
 S.cacheMes = {};
 // os dados de um mês: o mês aberto já está em S; o outro vem do banco uma vez por sessão
 async function dadosMes(mes){
-  if(mes===S.mes) return { mes, dias:S.dias, fat:S.fat, fatDia:S.fatDia||{} };
+  if(mes===S.mes) return { mes, dias:S.dias, fat:S.fat, fatDia:S.fatDia||{}, veic:S.veic };
   if(S.cacheMes[mes]) return S.cacheMes[mes];
   const ini = diaDoMes(mes,1), fim = diaDoMes(mes, diasDoMes(mes));
   const [dias, fat] = await Promise.all([
     buscarTudo(()=> sb.from('frt_dias').select('placa,dia,status').gte('dia', ini).lte('dia', fim).order('dia').order('placa')),
     buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,valor,emissao').eq('competencia', ini).order('id')) ]);
   const m = new Map(); dias.forEach(d=> m.set(d.placa+'|'+d.dia, d));
-  const f = {}, fd = {}; fat.filter(x=> !S.soPlacas || S.soPlacas.has(x.placa)).forEach(x=>{ f[x.placa] = (f[x.placa]||0) + Number(x.valor||0); if(x.emissao) fd[x.emissao] = (fd[x.emissao]||0) + Number(x.valor||0); });
-  return S.cacheMes[mes] = { mes, dias:m, fat:f, fatDia:fd };
+  const veic = frotaDoMes(mes, dias), frota = new Set(veic.map(x=> x.placa));
+  const f = {}, fd = {}; fat.filter(x=> !S.soPlacas || S.soPlacas.has(x.placa)).forEach(x=>{ const pl = placaNaFrota(x.placa, frota); f[pl] = (f[pl]||0) + Number(x.valor||0); if(x.emissao) fd[x.emissao] = (fd[x.emissao]||0) + Number(x.valor||0); });
+  return S.cacheMes[mes] = { mes, dias:m, fat:f, fatDia:fd, veic };
 }
 // o mês resumido até o dia "ate", com a mesma regra das outras telas (disponível, meta proporcional, custo da parada)
 function resumoMes(D, ate){
-  const n = diasDoMes(D.mes), N = S.veic.length;
+  const n = diasDoMes(D.mes), V = D.veic || S.veic, N = V.length;
   const R = { mes:D.mes, ate, n, disp:null, diasFech:0, ultFech:0, ind:0, porMot:{}, custo:0, porGrid:{}, fat:0, meta:0, porPlaca:new Map(), lanDias:0, dispDias:0, lanF:0, dispF:0 };
   const st = (p,d)=>{ const r = D.dias.get(p+'|'+d); return r && r.status ? S.status[r.status] : null; };
   let soma = 0;
   for(let d=1; d<=ate; d++){ const s = diaDoMes(D.mes,d); let lan = 0, dp = 0;
-    S.veic.forEach(x=>{ const t = st(x.placa,s); if(t){ lan++; if(t.disponivel) dp++; } });
+    V.forEach(x=>{ const t = st(x.placa,s); if(t){ lan++; if(t.disponivel) dp++; } });
     R.lanDias += lan; R.dispDias += dp;
     if(N && lan > N/2){ R.diasFech++; R.ultFech = d; soma += dp/N; R.lanF += lan; R.dispF += dp; } }
   R.disp = R.lanF ? R.dispF/R.lanF : null;          // sobre o que foi lançado: mês aberto e fechado comparáveis
   R.lanMedio = ate ? R.lanDias/ate : 0;
-  S.veic.forEach(x=>{
+  V.forEach(x=>{
     const base = metaDe(D.mes, x.grid), dia = base/n; let entrou = 0, dd = 0, ii = 0, val = 0, ep = 0, emManut = false; const mot = {};
     for(let d=1; d<=n; d++){ const s = diaDoMes(D.mes,d), t = st(x.placa,s); if(t && !entrou) entrou = d; if(d > ate) continue;
       const manut = !!(t && GRUPO_DE[t.grupo]==='manut'); if(manut && !emManut) ep++; emManut = manut;
@@ -810,7 +830,7 @@ function resumoMes(D, ate){
       if(t.disponivel){ dd++; continue; }
       ii++; val += dia; mot[t.nome] = (mot[t.nome]||0)+1;
       const c = R.porMot[t.nome] || (R.porMot[t.nome] = { g:GRUPO_DE[t.grupo], dias:0, valor:0 }); c.dias++; c.valor += dia; }
-    const metaP = entrou ? base*(n-entrou+1)/n : 0, fat = D.fat[x.placa] || 0;
+    const metaP = entrou ? base*(ultimoDiaDe(x, n, d=> st(x.placa, diaDoMes(D.mes,d)))-entrou+1)/n : 0, fat = D.fat[x.placa] || 0;
     R.meta += metaP; R.ind += ii; R.custo += val;
     const gg = R.porGrid[x.grid] || (R.porGrid[x.grid] = { disp:0, lanc:0, fat:0, meta:0 }); gg.disp += dd; gg.lanc += dd+ii; gg.fat += fat; gg.meta += metaP;
     R.porPlaca.set(x.placa, { disp:dd, ind:ii, valor:val, ep, mot, fat });
@@ -833,7 +853,7 @@ async function renderAnalise(){
   const rA = resumoMes(A, k), rB = resumoMes(B, Math.min(k, nB)), rBf = resumoMes(B, nB), rAt = resumoMes(A, ateA);
   const temB = rBf.diasFech > 0;
   const nA_ = nomeMes(S.mes), nB_ = nomeMes(mB);
-  const ritA = (()=>{ const esp = rA.meta * refDia() / nA; return esp ? rAt.fat/esp : null; })();
+  const ritA = (()=>{ const esp = linhasFat().reduce((a,l)=> a + l.esp, 0); return esp ? rAt.fat/esp : null; })();
   const pctB = rBf.meta ? rBf.fat / rBf.meta : null;
   // por motivo: dias parados por dia, para comparar mês aberto e mês fechado
   const parc = (r, q) => r.lanDias ? q / r.lanDias : 0;   // parcela dos conjuntos lançados
@@ -908,15 +928,15 @@ const mesProx = m => { const [y,mm] = m.split('-').map(Number), d = new Date(y, 
 async function ctesMes(mes){
   const rows = await buscarTudo(()=> sb.from('frt_faturamento').select('id,placa,valor').eq('competencia', diaDoMes(mes,1)).order('id'));
   const gr = {}, R = { n:0, v:0, gr };
-  const grDe = {}; S.veic.forEach(x=> grDe[x.placa] = x.grid);
-  rows.forEach(r=>{ const v = Number(r.valor||0), g = grDe[r.placa] || '_fora'; R.n++; R.v += v; const o = gr[g] || (gr[g] = { n:0, v:0 }); o.n++; o.v += v; });
+  const grDe = {}; (S.veicTodos||S.veic).forEach(x=> grDe[x.placa] = x.grid);
+  rows.filter(r=> !S.soPlacas || S.soPlacas.has(r.placa)).forEach(r=>{ const v = Number(r.valor||0), g = grDe[r.placa] || '_fora'; R.n++; R.v += v; const o = gr[g] || (gr[g] = { n:0, v:0 }); o.n++; o.v += v; });
   return R;
 }
 // disponibilidade dia a dia e como a frota passou o mês (dias de conjunto por grupo)
 function frotaDia(D, ate){
-  const n = diasDoMes(D.mes), N = S.veic.length, dias = [], uso = { rodando:0, parado:0, manut:0, motorista:0, ssma:0 }; let semCota = 0;
+  const n = diasDoMes(D.mes), V = D.veic || S.veic, N = V.length, dias = [], uso = { rodando:0, parado:0, manut:0, motorista:0, ssma:0 }; let semCota = 0;
   for(let d=1; d<=Math.min(ate, n); d++){ const s = diaDoMes(D.mes,d); let lan = 0, dp = 0;
-    S.veic.forEach(x=>{ const r = D.dias.get(x.placa+'|'+s), t = r && r.status ? S.status[r.status] : null; if(!t) return; lan++; if(t.disponivel) dp++;
+    V.forEach(x=>{ const r = D.dias.get(x.placa+'|'+s), t = r && r.status ? S.status[r.status] : null; if(!t) return; lan++; if(t.disponivel) dp++;
       const g = GRUPO_DE[t.grupo]; if(uso[g]!=null) uso[g]++; if(t.codigo==='D|SCOTA') semCota++; });
     dias.push(N && lan > N/2 ? dp/lan : null); }
   const tot = Object.values(uso).reduce((a,b)=> a+b, 0);
@@ -1160,9 +1180,9 @@ function renderPainel(){
   const ultimo = S.mes < hoje.slice(0,7) ? n : S.mes > hoje.slice(0,7) ? 0 : +hoje.slice(8);
   const dias = Array.from({length:ultimo}, (_,i)=> diaDoMes(S.mes, i+1));
   // um dia = quantos em cada grupo e quantos disponíveis (rodando + parado com cota), a regra do Quadro
-  const porDia = dias.map(d=>{ const c = { rodando:0, parado:0, manut:0, motorista:0, ssma:0, vazio:0 }; let disp = 0;
-    veic.forEach(x=>{ const s = stDe(x.placa, d); c[s ? GRUPO_DE[s.grupo] : 'vazio']++; if(s && s.disponivel) disp++; });
-    return { d, c, disp, lanc: N - c.vazio, fechado: N && c.vazio <= N/2 }; });
+  const porDia = dias.map(d=>{ const c = { rodando:0, parado:0, manut:0, motorista:0, ssma:0, vazio:0 }; let disp = 0, lanc = 0;
+    veic.forEach(x=>{ const s = stDe(x.placa, d); if(s) lanc++; else if(!x.ativo) return; c[s ? GRUPO_DE[s.grupo] : 'vazio']++; if(s && s.disponivel) disp++; });
+    return { d, c, disp, lanc, fechado: N && c.vazio <= N/2 }; });
   // dia com mais da metade sem lançamento ainda está em aberto (é o caso de hoje de manhã): fica fora da linha e da média,
   // senão a disponibilidade "despenca" só porque os programadores ainda não lançaram
   // Conselho/dados (24/11): uma régua só para Painel e Análise, sobre os conjuntos LANÇADOS no dia (conjunto que entrou no
@@ -1290,7 +1310,7 @@ function linhasFat(){
     const base = metaDe(S.mes, x.grid), fat = S.fat[x.placa] || 0;
     let ini = 0;
     for(let d=1; d<=n; d++){ if(reg(x.placa, diaDoMes(S.mes,d)) && reg(x.placa, diaDoMes(S.mes,d)).status){ ini = d; break; } }
-    const desde = ini || 1, meta = base*(n-desde+1)/n, esp = base*Math.max(0, ate-desde+1)/n;
+    const desde = ini || 1, fimM = ultimoDiaDe(x, n, d=> stDe(x.placa, diaDoMes(S.mes,d))), meta = base*(fimM-desde+1)/n, esp = base*Math.max(0, Math.min(ate, fimM)-desde+1)/n;
     let ind = 0; const mot = {};
     for(let d=1; d<=n; d++){ const s = diaDoMes(S.mes,d); if(s>hoje) break; const st = stDe(x.placa,s); if(st && !st.disponivel){ ind++; mot[st.nome] = (mot[st.nome]||0)+1; } }
     const ritmo = esp ? fat/esp : null;
@@ -1393,12 +1413,14 @@ function esperadoAte(ate){
   const n = diasDoMes(S.mes), m = {};
   S.veic.forEach(x=>{ const base = metaDe(S.mes, x.grid); let ini = 0;
     for(let d=1; d<=n; d++){ const r = reg(x.placa, diaDoMes(S.mes,d)); if(r && r.status){ ini = d; break; } }
-    m[x.placa] = base * Math.max(0, ate - (ini||1) + 1) / n; });
+    const fimM = ultimoDiaDe(x, n, d=> stDe(x.placa, diaDoMes(S.mes,d))); m[x.placa] = base * Math.max(0, Math.min(ate, fimM) - (ini||1) + 1) / n; });
   return m;
 }
 function blocoMudou(){
-  const [A, B] = S.fatImps || []; if(!A || !B || S.mes !== hojeISO().slice(0,7)) return '';
-  const minhas = new Set(S.veic.map(x=> x.placa)), soma = (o, k) => Object.entries(o||{}).filter(([p])=> minhas.has(p)).reduce((t,[,y])=> t + (y[k]||0), 0);
+  const [A0, B0] = S.fatImps || []; if(!A0 || !B0 || S.mes !== hojeISO().slice(0,7)) return '';
+  const minhas = new Set(S.veic.map(x=> x.placa));
+  const troca = f=>{ const o = {}; Object.entries(f.por_placa||{}).forEach(([p,y])=>{ const k = placaNaFrota(p, minhas), z = o[k] || (o[k] = { v:0, n:0 }); z.v += y.v||0; z.n += y.n||0; }); return { ...f, por_placa:o }; };
+  const A = troca(A0), B = troca(B0), soma = (o, k) => Object.entries(o||{}).filter(([p])=> minhas.has(p)).reduce((t,[,y])=> t + (y[k]||0), 0);
   const dAte = f => f.ult_emissao ? +f.ult_emissao.slice(8) : Math.max(1, +f.em.slice(8,10) - 1);
   const eA = esperadoAte(dAte(A)), eB = esperadoAte(dAte(B));
   const tot = o => Object.values(o).reduce((t,v)=> t+v, 0);
@@ -1447,7 +1469,7 @@ function modalImportarFaturamento(arq){
         if(!linhas){ prev.textContent = 'Não achei as colunas "Placa" e "Faturamento" no arquivo. É o relatório de faturamento por CT-e?'; return; }
         const ix = k => linhas.cab.indexOf(k), pega = (l,k) => ix(k)>=0 ? l[ix(k)] : null;
         const G = { japao:'JAPAO', grecia:'GRECIA', inglaterra:'INGLATERRA', noruega:'NORUEGA' };
-        const placas = new Set(S.veic.map(x=>x.placa)); const meses = {}; let fora = 0;
+        const placas = new Set(S.veic.map(x=>x.placa)); (S.veicTodos||[]).forEach(x=>{ if(placas.has(x.substituida_por)) placas.add(x.placa); }); const meses = {}; let fora = 0;
         // só linha com placa é CT-e: a linha de total no fim do relatório não tem placa e dobrava o mês (23/11)
         prontos = linhas.dados.filter(l=> l && /^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placaP(pega(l,'placa'))||'')).map((l,k)=>{
           const em = dataBR(pega(l,'data emissao')); if(em) meses[em.slice(0,7)] = (meses[em.slice(0,7)]||0)+1;
@@ -1574,7 +1596,7 @@ async function renderEquipe(){
   const sit = m => !m.ativo ? ['sem acesso', 'gray'] : m.primeiro_acesso_ate && new Date(m.primeiro_acesso_ate) > agora ? ['convite aberto: falta criar a senha', 'amber']
     : ult[m.email] ? ['entrou pela última vez '+fDiaHora(ult[m.email]), 'green'] : m.primeiro_acesso_ate ? ['o prazo do convite venceu', 'red'] : ['ainda não entrou', 'amber'];
   const pilotoDe = p => { const hoje = hojeISO(), dias = []; for(let k=6; k>=0; k--){ const d = somaDias(hoje, -k); if(d.slice(0,7)===S.mes) dias.push(d); }
-    const cs = S.veic.filter(x=> x.programador===p); let sis = 0, tot = 0; cs.forEach(x=> dias.forEach(d=>{ tot++; if(noSistema(reg(x.placa, d))) sis++; })); return { n:cs.length, pct: tot ? sis/tot : 0 }; };
+    const cs = S.veic.filter(x=> x.ativo && x.programador===p); let sis = 0, tot = 0; cs.forEach(x=> dias.forEach(d=>{ tot++; if(noSistema(reg(x.placa, d))) sis++; })); return { n:cs.length, pct: tot ? sis/tot : 0 }; };
   const pessoa = m => { const [txt, cor] = sit(m); const aberto = m.ativo && m.primeiro_acesso_ate && new Date(m.primeiro_acesso_ate) > agora, dono = DONOS.includes(m.email), eu = m.email===S.email;
     return `<div class="eq-pessoa"><div><b>${esc(m.nome || m.email)}</b><div class="sub mono">${esc(m.email)}</div><span class="tag ${cor}">${esc(txt)}</span></div>
       <div class="eq-acts">${aberto ? `<button class="btn sm pri" type="button" data-copiar="${esc(m.email)}">Copiar mensagem</button><a class="btn sm" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${encodeURIComponent(msgConvite(m, !!ult[m.email]))}">WhatsApp</a>` : ''}
@@ -1819,7 +1841,7 @@ $('#btn-tour').addEventListener('click', ()=> tourAbrir('botao'));
 
 /* ---------- partida ---------- */
 // o que a tela Capacity360 (capacity.js) usa daqui
-window.FR_int = { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, ehDono, modalStatus, podeEscrever };
+window.FR_int = { S, sb, $, $$, esc, iso, somaDias, dow, ehFolgaCal, fDia, fR, fRk, fP, fN, sem, metaDe, diasDoMes, GRUPO_DE, ICO, ORDEM_G, nomeG, abrirModal, fecharModal, abrirFicha, buscarTudo, hojeISO, lsGet, lsSet, dm, ehDono, modalStatus, podeEscrever, carregarScript };
 window.FR = { sb, get email(){ return S.email; }, get nome(){ return (S.membro&&S.membro.nome) || S.email.split('@')[0]; }, view:()=>S.view, titulo:()=>TITULOS[S.view], irPara };
 aplicarTemaBotoes();
 sb.auth.getSession().then(({data})=>{ if(!data.session) telaLogin(); });
